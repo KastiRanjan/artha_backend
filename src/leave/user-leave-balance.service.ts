@@ -24,7 +24,7 @@ export class UserLeaveBalanceService {
     private readonly leaveTypeRepository: Repository<LeaveType>,
     @InjectRepository(UserEntity)
     private readonly userRepository: Repository<UserEntity>,
-  ) {}
+  ) { }
 
   /**
    * Helper to append an immutable audit log entry into the ledger
@@ -75,8 +75,18 @@ export class UserLeaveBalanceService {
     const leaveType = await this.leaveTypeRepository.findOne({
       where: { id: leaveTypeId, isActive: true },
     });
+
     if (!leaveType) {
       throw new NotFoundException(`Leave type with ID ${leaveTypeId} not found or inactive`);
+    }
+
+    if (
+      leaveType.maxDaysPerYear !== undefined &&
+      allocateLeaveDto.allocatedDays > leaveType.maxDaysPerYear
+    ) {
+      throw new BadRequestException(
+        `Maximum allowed leave is ${leaveType.maxDaysPerYear} days per year.`,
+      );
     }
 
     // Check if allocation already exists

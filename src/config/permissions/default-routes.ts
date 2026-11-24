@@ -470,6 +470,10 @@ export const AuthenticatedDefaultRoutes: RoutePayloadInterface[] = [
   {
     path: "/dsa/:id/verify",
     method: MethodList.PATCH
+  },
+  {
+    path: "/users/role/:roleName",
+    method: MethodList.GET
   }
 ];
 
