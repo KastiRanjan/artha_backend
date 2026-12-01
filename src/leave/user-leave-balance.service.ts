@@ -282,6 +282,39 @@ export class UserLeaveBalanceService {
   }
 
   /**
+   * Revert used days when an already-approved leave is refused/revoked
+   */
+  async revertUsedDays(
+    userId: string,
+    leaveTypeId: string,
+    year: number,
+    days: number,
+    leaveId?: string,
+    actorId?: string,
+  ): Promise<void> {
+    const balance = await this.getUserLeaveBalance(userId, leaveTypeId, year);
+
+    if (balance) {
+      balance.usedDays = Math.max(0, Number(balance.usedDays) - days);
+      const savedBalance = await this.userLeaveBalanceRepository.save(balance);
+
+      // Record credit/restoration in ledger
+      await this.recordLedgerEntry({
+        userId,
+        leaveTypeId,
+        year,
+        action: LeaveLedgerAction.LEAVE_REJECTION,
+        changeType: LeaveLedgerChangeType.CREDIT,
+        days,
+        resultingBalance: savedBalance.remainingDays,
+        referenceId: leaveId,
+        remarks: `Approved leave refused: restored ${days} used day(s) back to available`,
+        createdById: actorId,
+      });
+    }
+  }
+
+  /**
    * Revert pending days when leave is rejected, deleted, or cancelled
    */
   async revertPendingDays(

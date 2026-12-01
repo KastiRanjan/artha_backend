@@ -314,6 +314,14 @@ export const AuthenticatedDefaultRoutes: RoutePayloadInterface[] = [
     method: MethodList.GET
   },
   {
+    path: "/leave/approvals/approved-by-me",
+    method: MethodList.GET
+  },
+  {
+    path: "/leave/approvals/all",
+    method: MethodList.GET
+  },
+  {
     path: "/leave/:id/approve",
     method: MethodList.PATCH
   },

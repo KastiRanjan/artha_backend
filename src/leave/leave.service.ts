@@ -105,6 +105,7 @@ export class LeaveService {
     'admin',
     'administrator',
     'superuser',
+    'superadmin',
   ];
 
   private isPrivileged(user?: UserEntity): boolean {
@@ -309,8 +310,8 @@ export class LeaveService {
 
       const managerRole = requestedManager.role?.name?.toLowerCase() || '';
 
-      if (['projectmanager', 'manager', 'admin', 'administrator', 'superuser'].includes(userRole)) {
-        if (!['admin', 'administrator', 'superuser'].includes(managerRole)) {
+      if (['projectmanager', 'manager', 'admin', 'administrator', 'superuser', 'superadmin'].includes(userRole)) {
+        if (!['admin', 'administrator', 'superuser', 'superadmin'].includes(managerRole)) {
           throw new BadRequestException(
             'Managers must request leave approval from admin or superuser',
           );
@@ -318,7 +319,7 @@ export class LeaveService {
         initialStatus = 'approved_by_manager';
       } else {
         if (
-          !['projectmanager', 'manager', 'admin', 'administrator', 'superuser'].includes(
+          !['projectmanager', 'manager', 'admin', 'administrator', 'superuser', 'superadmin'].includes(
             managerRole,
           )
         ) {
@@ -480,10 +481,13 @@ export class LeaveService {
       where,
       relations: [
         'user',
+        'user.role',
         'leaveType',
         'requestedManager',
         'managerApprover',
+        'managerApprover.role',
         'adminApprover',
+        'adminApprover.role',
         'clarificationRequestedBy',
       ],
       order: { createdAt: 'DESC' },
@@ -496,10 +500,13 @@ export class LeaveService {
       where: { id },
       relations: [
         'user',
+        'user.role',
         'leaveType',
         'requestedManager',
         'managerApprover',
+        'managerApprover.role',
         'adminApprover',
+        'adminApprover.role',
         'clarificationRequestedBy',
       ],
     });
@@ -671,10 +678,8 @@ export class LeaveService {
       relations: ['user', 'leaveType'],
     });
     if (!leave) throw new NotFoundException('Leave not found');
-
-    if (!leave.managerApproverId) {
-      leave.managerApproverId = userId;
-      leave.managerApprovalTime = new Date();
+    if (['approved', 'rejected'].includes(leave.status)) {
+      throw new BadRequestException(`Leave request is already ${leave.status}`);
     }
 
     leave.status = 'approved';
@@ -717,31 +722,61 @@ export class LeaveService {
     });
     if (!leave) throw new NotFoundException('Leave not found');
 
-    if (!['pending', 'clarification_requested', 'approved_by_manager'].includes(leave.status)) {
+    if (
+      !['pending', 'clarification_requested', 'approved_by_manager', 'approved'].includes(
+        leave.status,
+      )
+    ) {
       throw new BadRequestException(`Cannot reject a leave in '${leave.status}' status`);
+    }
+
+    const rejector = await this.getUserDetails(userId);
+    const rejectorRole = rejector.role?.name?.toLowerCase();
+    const wasApproved = leave.status === 'approved';
+
+    if (wasApproved) {
+      if (leave.user?.id === userId) {
+        throw new ForbiddenException('You cannot refuse your own approved leave request');
+      }
+      if (!['admin', 'administrator', 'superuser', 'superadmin'].includes(rejectorRole)) {
+        throw new ForbiddenException(
+          'Only admin or superuser can refuse an already-approved leave request',
+        );
+      }
     }
 
     leave.status = 'rejected';
     const savedLeave = await this.leaveRepository.save(leave);
 
-    // Revert pending days in user leave balance
+    // Restore leave balance: revert usedDays if previously approved, otherwise revert pendingDays
     const leaveDays = this.getLeaveDuration(leave);
     const year = this.createMoment(leave.startDate).year();
 
-    await this.userLeaveBalanceService.revertPendingDays(
-      leave.user.id,
-      leave.leaveType.id,
-      year,
-      leaveDays,
-      leave.id,
-      LeaveLedgerAction.LEAVE_REJECTION,
-      userId,
-    );
-
-    const rejector = await this.getUserDetails(userId);
+    if (wasApproved) {
+      await this.userLeaveBalanceService.revertUsedDays(
+        leave.user.id,
+        leave.leaveType.id,
+        year,
+        leaveDays,
+        leave.id,
+        userId,
+      );
+    } else {
+      await this.userLeaveBalanceService.revertPendingDays(
+        leave.user.id,
+        leave.leaveType.id,
+        year,
+        leaveDays,
+        leave.id,
+        LeaveLedgerAction.LEAVE_REJECTION,
+        userId,
+      );
+    }
 
     await this.notificationService.create({
-      message: `Your leave request has been rejected by ${rejector.name}`,
+      message: wasApproved
+        ? `Your approved leave request has been refused by ${rejector.name} and your leave balance has been restored`
+        : `Your leave request has been rejected by ${rejector.name}`,
       users: [leave.user.id],
       type: NotificationType.LEAVE,
       link: `/time-off?leaveId=${savedLeave.id}`,
@@ -762,13 +797,17 @@ export class LeaveService {
     });
     if (!leave) throw new NotFoundException('Leave not found');
 
-    // Admin and superuser can approve any leave directly
-    if (roleName === 'admin' || roleName === 'administrator' || roleName === 'superuser') {
-      if (['pending', 'clarification_requested'].includes(leave.status)) {
-        leave.managerApproverId = userId;
-        leave.managerApprovalTime = new Date();
-      }
+    if (['approved', 'rejected'].includes(leave.status)) {
+      throw new BadRequestException(`Leave request is already ${leave.status}`);
+    }
 
+    // Admin and superuser can approve any leave directly
+    if (
+      roleName === 'admin' ||
+      roleName === 'administrator' ||
+      roleName === 'superuser' ||
+      roleName === 'superadmin'
+    ) {
       leave.status = 'approved';
       leave.adminApproverId = userId;
       leave.adminApprovalTime = new Date();
@@ -911,15 +950,22 @@ export class LeaveService {
 
     let pendingLeaves: Leave[] = [];
 
-    if (roleName === 'superuser') {
-      return this.leaveRepository.find({
+    if (roleName === 'superuser' || roleName === 'superadmin') {
+      pendingLeaves = await this.leaveRepository.find({
+        where: [
+          { status: 'pending' },
+          { status: 'approved_by_manager' },
+          { status: 'clarification_requested' },
+        ],
         relations: [
           'user',
           'user.role',
           'leaveType',
           'requestedManager',
           'managerApprover',
+          'managerApprover.role',
           'adminApprover',
+          'adminApprover.role',
           'clarificationRequestedBy',
         ],
         order: { createdAt: 'DESC' },
@@ -933,7 +979,9 @@ export class LeaveService {
           'leaveType',
           'requestedManager',
           'managerApprover',
+          'managerApprover.role',
           'adminApprover',
+          'adminApprover.role',
           'clarificationRequestedBy',
         ],
         order: { createdAt: 'DESC' },
@@ -974,7 +1022,7 @@ export class LeaveService {
           statuses: ['pending', 'clarification_requested'],
         })
         .andWhere('userRole.name NOT IN (:...managerRoles)', {
-          managerRoles: ['manager', 'projectmanager', 'admin', 'administrator', 'superuser'],
+          managerRoles: ['manager', 'projectmanager', 'admin', 'administrator', 'superuser', 'superadmin'],
         })
         .orderBy('leave.createdAt', 'DESC')
         .getMany();
@@ -998,10 +1046,106 @@ export class LeaveService {
       pendingLeaves = [];
     }
 
-    // Deduplicate by ID
+    // Deduplicate by ID and never include the current user's own requests
     const seen = new Set<string>();
     return pendingLeaves
       .filter((item) => {
+        if (item.user?.id === userId) return false;
+        if (seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  // Get leaves already approved by the current user
+  async getApprovedLeavesByUser(userId: string): Promise<Leave[]> {
+    this.validateUUID(userId, 'User ID');
+
+    const leaves = await this.leaveRepository
+      .createQueryBuilder('leave')
+      .leftJoinAndSelect('leave.user', 'user')
+      .leftJoinAndSelect('user.role', 'userRole')
+      .leftJoinAndSelect('leave.leaveType', 'leaveType')
+      .leftJoinAndSelect('leave.requestedManager', 'requestedManager')
+      .leftJoinAndSelect('leave.managerApprover', 'managerApprover')
+      .leftJoinAndSelect('managerApprover.role', 'managerApproverRole')
+      .leftJoinAndSelect('leave.adminApprover', 'adminApprover')
+      .leftJoinAndSelect('adminApprover.role', 'adminApproverRole')
+      .leftJoinAndSelect('leave.clarificationRequestedBy', 'clarificationRequestedBy')
+      .where('user.id != :userId', { userId })
+      .andWhere(
+        '((leave.adminApproverId = :userId AND leave.status = :approvedStatus) OR (leave.managerApproverId = :userId AND leave.status IN (:...managerApprovedStatuses)))',
+        {
+          userId,
+          approvedStatus: 'approved',
+          managerApprovedStatuses: ['approved_by_manager', 'approved'],
+        },
+      )
+      .getMany();
+
+    return leaves.sort((a, b) => {
+      const timeA = new Date(
+        a.adminApprovalTime || a.managerApprovalTime || a.updatedAt || a.createdAt,
+      ).getTime();
+      const timeB = new Date(
+        b.adminApprovalTime || b.managerApprovalTime || b.updatedAt || b.createdAt,
+      ).getTime();
+      return timeB - timeA;
+    });
+  }
+
+  // Get all leave requests across statuses for approvers ("All" tab)
+  async getAllLeavesForApproval(userId: string): Promise<Leave[]> {
+    this.validateUUID(userId, 'User ID');
+    const user = await this.getUserDetails(userId);
+    const roleName = user.role?.name?.toLowerCase();
+
+    let leaves: Leave[] = [];
+
+    if (
+      roleName === 'superuser' ||
+      roleName === 'superadmin' ||
+      roleName === 'admin' ||
+      roleName === 'administrator'
+    ) {
+      leaves = await this.leaveRepository.find({
+        relations: [
+          'user',
+          'user.role',
+          'leaveType',
+          'requestedManager',
+          'managerApprover',
+          'managerApprover.role',
+          'adminApprover',
+          'adminApprover.role',
+          'clarificationRequestedBy',
+        ],
+        order: { createdAt: 'DESC' },
+      });
+    } else if (roleName === 'manager' || roleName === 'projectmanager') {
+      leaves = await this.leaveRepository
+        .createQueryBuilder('leave')
+        .leftJoinAndSelect('leave.user', 'user')
+        .leftJoinAndSelect('user.role', 'userRole')
+        .leftJoinAndSelect('leave.leaveType', 'leaveType')
+        .leftJoinAndSelect('leave.requestedManager', 'requestedManager')
+        .leftJoinAndSelect('leave.managerApprover', 'managerApprover')
+        .leftJoinAndSelect('managerApprover.role', 'managerApproverRole')
+        .leftJoinAndSelect('leave.adminApprover', 'adminApprover')
+        .leftJoinAndSelect('adminApprover.role', 'adminApproverRole')
+        .leftJoinAndSelect('leave.clarificationRequestedBy', 'clarificationRequestedBy')
+        .where('(leave.requestedManagerId = :userId OR leave.managerApproverId = :userId)', {
+          userId,
+        })
+        .orderBy('leave.createdAt', 'DESC')
+        .getMany();
+    }
+
+    const seen = new Set<string>();
+    return leaves
+      .filter((item) => {
+        if (item.user?.id === userId) return false;
         if (seen.has(item.id)) return false;
         seen.add(item.id);
         return true;
@@ -1034,7 +1178,9 @@ export class LeaveService {
         'user.role',
         'requestedManager',
         'managerApprover',
+        'managerApprover.role',
         'adminApprover',
+        'adminApprover.role',
         'clarificationRequestedBy',
       ],
       order: { createdAt: 'DESC' },
@@ -1048,7 +1194,9 @@ export class LeaveService {
       .leftJoinAndSelect('leave.leaveType', 'leaveType')
       .leftJoinAndSelect('leave.requestedManager', 'requestedManager')
       .leftJoinAndSelect('leave.managerApprover', 'managerApprover')
+      .leftJoinAndSelect('managerApprover.role', 'managerApproverRole')
       .leftJoinAndSelect('leave.adminApprover', 'adminApprover')
+      .leftJoinAndSelect('adminApprover.role', 'adminApproverRole')
       .where('leave.startDate <= :to AND leave.endDate >= :from', { from, to })
       .andWhere('leave.status = :status', { status: 'approved' });
 
