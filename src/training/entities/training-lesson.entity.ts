@@ -49,6 +49,9 @@ export class TrainingLessonEntity extends CustomBaseEntity {
   @Column({ type: 'text', nullable: true })
   richTextContent?: string;
 
+  @Column({ type: 'text', nullable: true })
+  externalUrl?: string | null;
+
   @Column({ type: 'int', default: 10 })
   durationMinutes: number;
 

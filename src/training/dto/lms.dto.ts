@@ -64,6 +64,10 @@ export class CreateLessonDto {
   richTextContent?: string;
 
   @IsOptional()
+  @IsString()
+  externalUrl?: string | null;
+
+  @IsOptional()
   @IsNumber()
   durationMinutes?: number;
 
@@ -102,6 +106,10 @@ export class UpdateLessonDto {
   richTextContent?: string;
 
   @IsOptional()
+  @IsString()
+  externalUrl?: string | null;
+
+  @IsOptional()
   @IsNumber()
   durationMinutes?: number;
 
@@ -123,8 +131,19 @@ export class UpdateLessonDto {
 }
 
 export class UpsertAccessPolicyDto {
-  @IsIn(['always', 'allow_window', 'ban_window'])
-  mode: 'always' | 'allow_window' | 'ban_window';
+  @IsIn(['always', 'allow_window', 'ban_window', 'custom_rules'])
+  mode: 'always' | 'allow_window' | 'ban_window' | 'custom_rules';
+
+  @IsOptional()
+  @IsArray()
+  rules?: Array<{
+    id: string;
+    mode: 'allow_window' | 'ban_window';
+    allowedDays: number[];
+    startTime: string;
+    endTime: string;
+    label?: string;
+  }>;
 
   @IsOptional()
   @IsArray()

@@ -69,6 +69,7 @@ export class TrainingService {
     const strictSystemOnly = dto.strictSystemOnly !== undefined ? dto.strictSystemOnly : true;
     const course = this.courseRepo.create({
       ...dto,
+      durationMinutes: 0,
       strictSystemOnly,
       materialsUrl: strictSystemOnly ? null : dto.materialsUrl,
       instructorId: dto.instructorId || creator?.id,
@@ -83,6 +84,9 @@ export class TrainingService {
       .leftJoinAndSelect('course.instructor', 'instructor')
       .leftJoinAndSelect('course.accessPolicy', 'accessPolicy')
       .leftJoinAndSelect('course.modules', 'modules')
+      .leftJoinAndSelect('course.enrollments', 'enrollments')
+      .leftJoin('enrollments.user', 'enrolledUser')
+      .addSelect(['enrolledUser.id', 'enrolledUser.name', 'enrolledUser.avatar'])
       .orderBy('course.createdAt', 'DESC');
 
     if (query?.category && query.category !== 'all') {
@@ -105,9 +109,30 @@ export class TrainingService {
   async findOneCourse(id: string): Promise<TrainingCourseEntity> {
     const course = await this.courseRepo.findOne({
       where: { id },
-      relations: ['batches', 'batches.internalTrainer', 'batches.sessions', 'batches.enrollments'],
+      relations: [
+        'instructor',
+        'accessPolicy',
+        'modules',
+        'modules.lessons',
+        'batches',
+        'batches.internalTrainer',
+        'batches.sessions',
+        'batches.enrollments',
+      ],
     });
     if (!course) throw new NotFoundException('Course not found');
+    if (course.modules) {
+      course.modules.sort((a, b) => a.sortOrder - b.sortOrder);
+      course.modules.forEach((m) => {
+        if (m.lessons) {
+          m.lessons.sort((a, b) => a.sortOrder - b.sortOrder);
+          m.lessons.forEach((l: any) => {
+            l.hasFile = Boolean(l.filePath);
+            delete l.filePath;
+          });
+        }
+      });
+    }
     return course;
   }
 

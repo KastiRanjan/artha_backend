@@ -2,7 +2,16 @@ import { Column, Entity, JoinColumn, OneToOne } from 'typeorm';
 import { CustomBaseEntity } from 'src/common/entity/custom-base.entity';
 import { TrainingCourseEntity } from './training-course.entity';
 
-export type AccessWindowMode = 'always' | 'allow_window' | 'ban_window';
+export type AccessWindowMode = 'always' | 'allow_window' | 'ban_window' | 'custom_rules';
+
+export interface AccessPolicyRule {
+  id: string;
+  mode: 'allow_window' | 'ban_window';
+  allowedDays: number[];
+  startTime: string;
+  endTime: string;
+  label?: string;
+}
 
 @Entity({ name: 'training_access_policies' })
 export class TrainingAccessPolicyEntity extends CustomBaseEntity {
@@ -17,6 +26,9 @@ export class TrainingAccessPolicyEntity extends CustomBaseEntity {
 
   @Column({ length: 20, default: 'always' })
   mode: AccessWindowMode;
+
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  rules: AccessPolicyRule[];
 
   /**
    * Days of week (0 = Sunday .. 6 = Saturday) when the allow/ban rule applies.

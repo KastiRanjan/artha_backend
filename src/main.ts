@@ -98,10 +98,19 @@ async function bootstrap() {
     optionsSuccessStatus: 200 // For legacy browser support
   });
 
+  const allowedFrameAncestors = [
+    "'self'",
+    'http://localhost:5173',
+    'http://localhost:5174',
+    'http://localhost:3000',
+    ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : []),
+  ];
+
   // Security middleware - configure helmet based on environment
   const helmetConfig: any = {
     crossOriginEmbedderPolicy: false,
     crossOriginResourcePolicy: { policy: "cross-origin" },
+    frameguard: false,
   };
 
   // Add CSP only for production or HTTPS setups
@@ -112,6 +121,7 @@ async function bootstrap() {
         styleSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com"],
         scriptSrc: ["'self'"],
         imgSrc: ["'self'", "data:", "https:"],
+        frameAncestors: allowedFrameAncestors,
         connectSrc: [
           "'self'",
           ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : []),
@@ -119,6 +129,8 @@ async function bootstrap() {
         ]
       }
     };
+  } else {
+    helmetConfig.contentSecurityPolicy = false;
   }
 
   app.use(helmet(helmetConfig));

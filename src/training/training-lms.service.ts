@@ -198,16 +198,48 @@ export class TrainingLmsService {
     });
     const currentHHmm = timeFmt.format(now);
 
+    const isInRange = (startStr: string, endStr: string) =>
+      startStr <= endStr
+        ? currentHHmm >= startStr && currentHHmm <= endStr
+        : currentHHmm >= startStr || currentHHmm <= endStr;
+
+    const rules = Array.isArray(policy.rules) ? policy.rules : [];
+    if (rules.length > 0) {
+      const banRules = rules.filter((r) => r.mode === 'ban_window');
+      for (const r of banRules) {
+        const days = Array.isArray(r.allowedDays) && r.allowedDays.length > 0 ? r.allowedDays : [0, 1, 2, 3, 4, 5, 6];
+        if (days.includes(currentDay) && isInRange(r.startTime || '00:00', r.endTime || '23:59')) {
+          return {
+            allowed: false,
+            reason: `Content access is restricted between ${r.startTime} and ${r.endTime} (${tz}).`,
+          };
+        }
+      }
+
+      const allowRules = rules.filter((r) => r.mode === 'allow_window');
+      if (allowRules.length > 0) {
+        const matchedAllow = allowRules.some((r) => {
+          const days = Array.isArray(r.allowedDays) && r.allowedDays.length > 0 ? r.allowedDays : [0, 1, 2, 3, 4, 5, 6];
+          return days.includes(currentDay) && isInRange(r.startTime || '00:00', r.endTime || '23:59');
+        });
+        if (!matchedAllow) {
+          return {
+            allowed: false,
+            reason: `Content is only accessible during the configured schedule windows (${tz}).`,
+          };
+        }
+      }
+
+      return { allowed: true };
+    }
+
     const allowedDays = Array.isArray(policy.allowedDays) && policy.allowedDays.length > 0
       ? policy.allowedDays
       : [0, 1, 2, 3, 4, 5, 6];
 
     const start = policy.startTime || '00:00';
     const end = policy.endTime || '23:59';
-    const inTimeRange =
-      start <= end
-        ? currentHHmm >= start && currentHHmm <= end
-        : currentHHmm >= start || currentHHmm <= end;
+    const inTimeRange = isInRange(start, end);
 
     if (policy.mode === 'allow_window') {
       if (!allowedDays.includes(currentDay) || !inTimeRange) {
@@ -251,6 +283,7 @@ export class TrainingLmsService {
 
     Object.assign(policy, {
       mode: dto.mode,
+      rules: dto.mode === 'always' ? [] : (dto.rules ?? policy.rules ?? []),
       allowedDays: dto.allowedDays ?? policy.allowedDays ?? [0, 1, 2, 3, 4, 5, 6],
       startTime: dto.startTime ?? policy.startTime,
       endTime: dto.endTime ?? policy.endTime,
@@ -308,7 +341,9 @@ export class TrainingLmsService {
     if (!mod) throw new NotFoundException('Module not found');
     this.assertCanAuthorCourse(mod.course, user);
 
+    const courseId = mod.courseId;
     await this.moduleRepo.remove(mod);
+    await this.recalculateCourseDuration(courseId);
     return { message: 'Module deleted' };
   }
 
@@ -327,6 +362,7 @@ export class TrainingLmsService {
       description: dto.description?.trim(),
       contentType: dto.contentType,
       richTextContent: dto.richTextContent,
+      externalUrl: dto.externalUrl?.trim() || null,
       durationMinutes: dto.durationMinutes ?? 10,
       durationSeconds: dto.durationSeconds ?? (dto.durationMinutes ?? 10) * 60,
       sortOrder: dto.sortOrder ?? existingCount + 1,
@@ -336,7 +372,9 @@ export class TrainingLmsService {
       updatedBy: user.id,
     });
 
-    return this.lessonRepo.save(lesson);
+    const saved = await this.lessonRepo.save(lesson);
+    await this.recalculateCourseDuration(mod.courseId);
+    return saved;
   }
 
   async updateLesson(lessonId: string, dto: UpdateLessonDto, user: UserEntity) {
@@ -347,8 +385,16 @@ export class TrainingLmsService {
     if (!lesson) throw new NotFoundException('Lesson not found');
     this.assertCanAuthorCourse(lesson.module.course, user);
 
-    Object.assign(lesson, dto, { updatedBy: user.id });
-    return this.lessonRepo.save(lesson);
+    Object.assign(lesson, dto, {
+      externalUrl:
+        dto.externalUrl !== undefined
+          ? dto.externalUrl?.trim() || null
+          : lesson.externalUrl,
+      updatedBy: user.id,
+    });
+    const saved = await this.lessonRepo.save(lesson);
+    await this.recalculateCourseDuration(lesson.module.courseId);
+    return saved;
   }
 
   async deleteLesson(lessonId: string, user: UserEntity) {
@@ -366,8 +412,22 @@ export class TrainingLmsService {
       }
     }
 
+    const courseId = lesson.module.courseId;
     await this.lessonRepo.remove(lesson);
+    await this.recalculateCourseDuration(courseId);
     return { message: 'Lesson deleted' };
+  }
+
+  private async recalculateCourseDuration(courseId: string): Promise<void> {
+    const raw = await this.lessonRepo
+      .createQueryBuilder('lesson')
+      .innerJoin('lesson.module', 'mod')
+      .where('mod.courseId = :courseId', { courseId })
+      .select('COALESCE(SUM(lesson.durationMinutes), 0)', 'totalMinutes')
+      .getRawOne();
+
+    const totalMinutes = Number(raw?.totalMinutes || 0);
+    await this.courseRepo.update({ id: courseId }, { durationMinutes: totalMinutes });
   }
 
   async uploadLessonFile(
@@ -685,6 +745,7 @@ export class TrainingLmsService {
           mimeType: lesson.mimeType,
           originalFileName: lesson.originalFileName,
           richTextContent: accessStatus.allowed && !isLocked ? lesson.richTextContent : null,
+          externalUrl: accessStatus.allowed && !isLocked ? lesson.externalUrl : null,
           durationMinutes: lesson.durationMinutes,
           durationSeconds: lesson.durationSeconds,
           sortOrder: lesson.sortOrder,
@@ -783,6 +844,18 @@ export class TrainingLmsService {
       'no-store, no-cache, must-revalidate, private'
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.removeHeader('X-Frame-Options');
+    const frameAncestors = [
+      "'self'",
+      'http://localhost:5173',
+      'http://localhost:5174',
+      'http://localhost:3000',
+      ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : []),
+    ].join(' ');
+    res.setHeader(
+      'Content-Security-Policy',
+      `frame-ancestors ${frameAncestors}`
+    );
 
     if (range) {
       const parts = range.replace(/bytes=/, '').split('-');
