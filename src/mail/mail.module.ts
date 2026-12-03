@@ -1,68 +1,83 @@
 import { Module } from '@nestjs/common';
-import { BullModule } from '@nestjs/bull';
 import { MailerModule } from '@nestjs-modules/mailer';
-import { PugAdapter } from '@nestjs-modules/mailer/dist/adapters/pug.adapter';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import * as config from 'config';
 import * as dotenv from 'dotenv';
 dotenv.config();
 import { MailService } from 'src/mail/mail.service';
-import { MailProcessor } from 'src/mail/mail.processor';
 import { MailSettingsService } from 'src/mail/mail-settings.service';
 import { MailSettingsController } from 'src/mail/mail-settings.controller';
 import { MailSettings } from 'src/mail/entities/mail-settings.entity';
+import { EmailTemplateAssignment } from 'src/mail/entities/email-template-assignment.entity';
+import { DailyReportSettings } from 'src/mail/entities/daily-report-settings.entity';
+import { DailyReportLog } from 'src/mail/entities/daily-report-log.entity';
+import { EmailTemplateAssignmentService } from 'src/mail/email-template-assignment.service';
+import { DailyReportService } from 'src/mail/daily-report.service';
+import { DailyReportController } from 'src/mail/daily-report.controller';
 import { EmailTemplateModule } from 'src/email-template/email-template.module';
-import { EmailTemplateService } from 'src/email-template/email-template.service';
+import { EmailTemplateEntity } from 'src/email-template/entities/email-template.entity';
+import { UserEntity } from 'src/auth/entity/user.entity';
+import { Attendance } from 'src/attendence/entities/attendence.entity';
+import { Leave } from 'src/leave/entities/leave.entity';
+import { Task } from 'src/tasks/entities/task.entity';
+import { Worklog } from 'src/worklog/entities/worklog.entity';
+import { Holiday } from 'src/holiday/entities/holiday.entity';
+import { Project } from 'src/projects/entities/project.entity';
 
-// const mailConfig = config.get('mail');
 const mailConfig = {
   host: 'smtp.mailtrap.io',
   port: 2525,
   user: process.env.MAIL_USER || '92a3a402cff43b',
-  pass:  process.env.MAIL_PASS || '7b68114288934b',
+  pass: process.env.MAIL_PASS || '7b68114288934b',
   from: 'truthycms',
   fromMail: 'truthycms@gmail.com',
   preview: true,
   secure: false,
   ignoreTLS: true,
   queueName: 'truthy-mail',
-}
-// const queueConfig = config.get('queue');
+};
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([MailSettings]),
+    TypeOrmModule.forFeature([
+      MailSettings,
+      EmailTemplateAssignment,
+      DailyReportSettings,
+      DailyReportLog,
+      EmailTemplateEntity,
+      UserEntity,
+      Attendance,
+      Leave,
+      Task,
+      Worklog,
+      Holiday,
+      Project,
+    ]),
     EmailTemplateModule,
     MailerModule.forRootAsync({
       useFactory: () => ({
         transport: {
           host: process.env.MAIL_HOST || mailConfig.host,
           port: process.env.MAIL_PORT || mailConfig.port,
-          // secure: mailConfig.secure,
-          // ignoreTLS: mailConfig.ignoreTLS,
           auth: {
             user: process.env.MAIL_USER || mailConfig.user,
-            pass: process.env.MAIL_PASS || mailConfig.pass
-          }
-        }
-        // defaults: {
-        //   from: `"${process.env.MAIL_FROM || mailConfig.from}" <${
-        //     process.env.MAIL_FROM || mailConfig.fromMail
-        //   }>`
-        // },
-        // preview: mailConfig.preview,
-        // template: {
-        //   dir: __dirname + '/templates/email/layouts/',
-        //   adapter: new PugAdapter(),
-        //   options: {
-        //     strict: true
-        //   }
-        // }
-      })
-    })
+            pass: process.env.MAIL_PASS || mailConfig.pass,
+          },
+        },
+      }),
+    }),
   ],
-  controllers: [MailSettingsController],
-  providers: [MailService, MailSettingsService],
-  exports: [MailService, MailSettingsService]
+  controllers: [MailSettingsController, DailyReportController],
+  providers: [
+    MailService,
+    MailSettingsService,
+    EmailTemplateAssignmentService,
+    DailyReportService,
+  ],
+  exports: [
+    MailService,
+    MailSettingsService,
+    EmailTemplateAssignmentService,
+    DailyReportService,
+  ],
 })
-export class MailModule { }
+export class MailModule {}

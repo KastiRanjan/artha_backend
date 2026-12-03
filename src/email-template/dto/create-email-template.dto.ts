@@ -24,7 +24,7 @@ export class CreateEmailTemplateDto {
 
   @IsNotEmpty()
   @IsString()
-  @IsEmail()
+  @MaxLength(150)
   sender: string;
 
   @IsNotEmpty()

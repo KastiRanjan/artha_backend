@@ -40,9 +40,9 @@ export class EmailTemplateService
    * Find Email Template By Slug
    * @param slug
    */
-  async findBySlug(slug) {
+  async findBySlug(slug: string) {
     const template = await this.repository.findOne({
-      select: ['body'],
+      select: ['id', 'title', 'slug', 'sender', 'subject', 'body', 'isDefault'],
       where: {
         slug
       }
@@ -68,7 +68,7 @@ export class EmailTemplateService
         });
 
         return this.repository.findOne({
-          select: ['body'],
+          select: ['id', 'title', 'slug', 'sender', 'subject', 'body', 'isDefault'],
           where: {
             slug
           }

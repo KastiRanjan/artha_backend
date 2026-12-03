@@ -24,6 +24,6 @@ export class EmailTemplateEntity extends CustomBaseEntity {
   @Column()
   body: string;
 
-  @Column()
+  @Column({ default: false })
   isDefault: boolean;
 }
