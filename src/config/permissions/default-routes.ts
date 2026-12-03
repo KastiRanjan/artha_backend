@@ -386,6 +386,14 @@ export const AuthenticatedDefaultRoutes: RoutePayloadInterface[] = [
     method: MethodList.GET
   },
   {
+    path: "/leave/approvals/approved-by-me",
+    method: MethodList.GET
+  },
+  {
+    path: "/leave/approvals/all",
+    method: MethodList.GET
+  },
+  {
     path: "/leave/:id/approve",
     method: MethodList.PATCH
   },
@@ -542,6 +550,10 @@ export const AuthenticatedDefaultRoutes: RoutePayloadInterface[] = [
   {
     path: "/dsa/:id/verify",
     method: MethodList.PATCH
+  },
+  {
+    path: "/users/role/:roleName",
+    method: MethodList.GET
   },
 
   // --- Phonebook ---

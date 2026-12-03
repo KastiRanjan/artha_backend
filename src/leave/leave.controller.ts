@@ -54,6 +54,18 @@ export class LeaveController {
     return this.leaveService.getLeavesForApproval(user.id);
   }
 
+  @Get('approvals/approved-by-me')
+  @ApiOperation({ summary: 'Get leaves approved by current user' })
+  getApprovedByMe(@GetUser() user: UserEntity) {
+    return this.leaveService.getApprovedLeavesByUser(user.id);
+  }
+
+  @Get('approvals/all')
+  @ApiOperation({ summary: 'Get all leave requests across statuses for approvers' })
+  getAllApprovals(@GetUser() user: UserEntity) {
+    return this.leaveService.getAllLeavesForApproval(user.id);
+  }
+
   @Get('my-leaves')
   @ApiOperation({ summary: 'Get current user leaves' })
   getMyLeaves(@GetUser() user: UserEntity, @Query('status') status?: string) {

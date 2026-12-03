@@ -24,7 +24,7 @@ export class UserLeaveBalanceService {
     private readonly leaveTypeRepository: Repository<LeaveType>,
     @InjectRepository(UserEntity)
     private readonly userRepository: Repository<UserEntity>,
-  ) {}
+  ) { }
 
   /**
    * Helper to append an immutable audit log entry into the ledger
@@ -75,8 +75,18 @@ export class UserLeaveBalanceService {
     const leaveType = await this.leaveTypeRepository.findOne({
       where: { id: leaveTypeId, isActive: true },
     });
+
     if (!leaveType) {
       throw new NotFoundException(`Leave type with ID ${leaveTypeId} not found or inactive`);
+    }
+
+    if (
+      leaveType.maxDaysPerYear !== undefined &&
+      allocateLeaveDto.allocatedDays > leaveType.maxDaysPerYear
+    ) {
+      throw new BadRequestException(
+        `Maximum allowed leave is ${leaveType.maxDaysPerYear} days per year.`,
+      );
     }
 
     // Check if allocation already exists
@@ -269,6 +279,39 @@ export class UserLeaveBalanceService {
       referenceId: leaveId,
       remarks: `Leave requested: reserved ${days} day(s) as pending`,
     });
+  }
+
+  /**
+   * Revert used days when an already-approved leave is refused/revoked
+   */
+  async revertUsedDays(
+    userId: string,
+    leaveTypeId: string,
+    year: number,
+    days: number,
+    leaveId?: string,
+    actorId?: string,
+  ): Promise<void> {
+    const balance = await this.getUserLeaveBalance(userId, leaveTypeId, year);
+
+    if (balance) {
+      balance.usedDays = Math.max(0, Number(balance.usedDays) - days);
+      const savedBalance = await this.userLeaveBalanceRepository.save(balance);
+
+      // Record credit/restoration in ledger
+      await this.recordLedgerEntry({
+        userId,
+        leaveTypeId,
+        year,
+        action: LeaveLedgerAction.LEAVE_REJECTION,
+        changeType: LeaveLedgerChangeType.CREDIT,
+        days,
+        resultingBalance: savedBalance.remainingDays,
+        referenceId: leaveId,
+        remarks: `Approved leave refused: restored ${days} used day(s) back to available`,
+        createdById: actorId,
+      });
+    }
   }
 
   /**
