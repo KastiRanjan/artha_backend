@@ -648,7 +648,34 @@ export const AuthenticatedDefaultRoutes: RoutePayloadInterface[] = [
   { path: "/training/sessions/:id/attendance", method: MethodList.POST },
   { path: "/training/enrollments/:id/feedback", method: MethodList.POST },
   { path: "/training/enrollments/:id/complete", method: MethodList.POST },
-  { path: "/training/analytics", method: MethodList.GET }
+  { path: "/training/analytics", method: MethodList.GET },
+  // --- OCR Bill & Bank Statement Extraction ---
+  { path: "/ocr/api-keys", method: MethodList.GET },
+  { path: "/ocr/api-keys", method: MethodList.POST },
+  { path: "/ocr/api-keys/:id", method: MethodList.PATCH },
+  { path: "/ocr/api-keys/:id", method: MethodList.DELETE },
+  { path: "/ocr/batches", method: MethodList.GET },
+  { path: "/ocr/batches", method: MethodList.POST },
+  { path: "/ocr/batches/:id", method: MethodList.GET },
+  { path: "/ocr/batches/:id", method: MethodList.DELETE },
+  { path: "/ocr/batches/:id/retry-failed", method: MethodList.POST },
+  { path: "/ocr/batches/:id/documents", method: MethodList.POST },
+  { path: "/ocr/documents/:id", method: MethodList.PATCH },
+  { path: "/ocr/documents/:id/retry", method: MethodList.POST },
+  { path: "/ocr/documents/:id", method: MethodList.DELETE },
+  // --- OCR Bill & Bank Statement Extraction ---
+  { path: "/ocr/api-keys", method: MethodList.GET },
+  { path: "/ocr/api-keys", method: MethodList.POST },
+  { path: "/ocr/api-keys/:id", method: MethodList.PATCH },
+  { path: "/ocr/api-keys/:id", method: MethodList.DELETE },
+  { path: "/ocr/batches", method: MethodList.GET },
+  { path: "/ocr/batches", method: MethodList.POST },
+  { path: "/ocr/batches/:id", method: MethodList.GET },
+  { path: "/ocr/batches/:id", method: MethodList.DELETE },
+  { path: "/ocr/batches/:id/documents", method: MethodList.POST },
+  { path: "/ocr/batches/:id/retry-failed", method: MethodList.POST },
+  { path: "/ocr/documents/:id", method: MethodList.PATCH },
+  { path: "/ocr/documents/:id/retry", method: MethodList.POST }
 ];
 
 /**
