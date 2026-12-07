@@ -53,6 +53,7 @@ export class OcrService {
       rpdExhaustedDate: key.rpdExhaustedDate,
       totalRequests: key.totalRequests,
       lastError: key.lastError,
+      modelQuotas: this.keyRotationService.getNormalizedModelQuotas(key),
       createdAt: key.createdAt,
       updatedAt: key.updatedAt
     };
@@ -99,6 +100,7 @@ export class OcrService {
       key.rpmCooldownUntil = null;
       key.rpdExhaustedDate = null;
       key.lastError = null;
+      key.modelUsage = null;
     }
     key.updatedBy = userId;
 

@@ -1,12 +1,24 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { OcrApiKey } from '../entities/ocr-api-key.entity';
+import { OcrApiKey, OcrModelUsageEntry } from '../entities/ocr-api-key.entity';
+import { OCR_MODEL_CATALOG } from '../interfaces/ocr-models.constant';
 import { OcrCryptoService } from './ocr-crypto.service';
 
 export interface AcquiredKey {
   keyEntity: OcrApiKey;
   apiKey: string;
+}
+
+export interface OcrModelQuotaStatus {
+  id: string;
+  label: string;
+  rpmLimit: number;
+  rpdLimit: number;
+  usedToday: number;
+  remainingToday: number;
+  rpdExhausted: boolean;
+  rpmCooldownUntil: string | null;
 }
 
 @Injectable()
@@ -22,13 +34,66 @@ export class KeyRotationService {
   /**
    * Google Gemini API daily (RPD) quotas reset at midnight Pacific time.
    */
-  private getPacificDateString(): string {
+  getPacificDateString(): string {
     return new Intl.DateTimeFormat('en-CA', {
       timeZone: 'America/Los_Angeles',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit'
     }).format(new Date());
+  }
+
+  getNormalizedModelQuotas(key: OcrApiKey): OcrModelQuotaStatus[] {
+    const todayPT = this.getPacificDateString();
+    const nowMs = Date.now();
+    const usageMap = key.modelUsage || {};
+
+    return OCR_MODEL_CATALOG.map((spec) => {
+      const entry = usageMap[spec.id];
+      const isToday = entry && entry.date === todayPT;
+      const usedToday = isToday ? entry.requestsToday || 0 : 0;
+      const rpdExhausted = Boolean(isToday && entry.rpdExhausted);
+      const cooldownIso =
+        isToday &&
+        entry.rpmCooldownUntil &&
+        new Date(entry.rpmCooldownUntil).getTime() > nowMs
+          ? entry.rpmCooldownUntil
+          : null;
+
+      const remainingToday = rpdExhausted
+        ? 0
+        : Math.max(0, spec.rpdLimit - usedToday);
+
+      return {
+        id: spec.id,
+        label: spec.label,
+        rpmLimit: spec.rpmLimit,
+        rpdLimit: spec.rpdLimit,
+        usedToday,
+        remainingToday,
+        rpdExhausted,
+        rpmCooldownUntil: cooldownIso
+      };
+    });
+  }
+
+  getAvailableModelsForKey(key: OcrApiKey, models: string[]): string[] {
+    const todayPT = this.getPacificDateString();
+    const nowMs = Date.now();
+    const usageMap = key.modelUsage || {};
+
+    return models.filter((modelId) => {
+      const entry = usageMap[modelId];
+      if (!entry || entry.date !== todayPT) return true;
+      if (entry.rpdExhausted) return false;
+      if (
+        entry.rpmCooldownUntil &&
+        new Date(entry.rpmCooldownUntil).getTime() > nowMs
+      ) {
+        return false;
+      }
+      return true;
+    });
   }
 
   async acquireKey(excludeKeyIds: string[] = []): Promise<AcquiredKey | null> {
@@ -86,20 +151,38 @@ export class KeyRotationService {
     return count > 0;
   }
 
-  async markSuccess(keyId: string): Promise<void> {
-    await this.apiKeyRepo
-      .createQueryBuilder()
-      .update(OcrApiKey)
-      .set({
-        totalRequests: () => '"totalRequests" + 1',
-        lastError: null
-      })
-      .where('id = :id', { id: keyId })
-      .execute();
+  async markSuccess(keyId: string, modelName?: string): Promise<void> {
+    const key = await this.apiKeyRepo.findOne({ where: { id: keyId } });
+    if (!key) return;
+
+    const todayPT = this.getPacificDateString();
+    const usage: Record<string, OcrModelUsageEntry> = {
+      ...(key.modelUsage || {})
+    };
+
+    if (modelName) {
+      const prev = usage[modelName];
+      const requestsToday =
+        prev && prev.date === todayPT ? (prev.requestsToday || 0) + 1 : 1;
+      usage[modelName] = {
+        date: todayPT,
+        requestsToday,
+        rpmCooldownUntil: null,
+        rpdExhausted: false
+      };
+    }
+
+    await this.apiKeyRepo.update(keyId, {
+      totalRequests: (key.totalRequests || 0) + 1,
+      lastError: null,
+      modelUsage: usage
+    });
   }
 
   private parseRetryDelayMs(errorMessage: string): number {
-    const match = errorMessage.match(/retry\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*s/i);
+    const match = errorMessage.match(
+      /retry\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*s/i
+    );
     if (match) {
       const sec = Math.ceil(parseFloat(match[1])) + 2;
       return Math.min(120_000, Math.max(15_000, sec * 1000));
@@ -107,15 +190,58 @@ export class KeyRotationService {
     return 65_000;
   }
 
-  async markRateLimited(keyId: string, errorMessage: string): Promise<void> {
+  private isDailyQuotaMessage(errorMessage: string): boolean {
     const lower = errorMessage.toLowerCase();
-    const isDailyExhausted =
+    return (
       lower.includes('per day') ||
       lower.includes('perday') ||
       lower.includes('daily') ||
       lower.includes('rpd') ||
-      (lower.includes('quota') && lower.includes('day'));
+      (lower.includes('quota') && lower.includes('day'))
+    );
+  }
 
+  async markModelRateLimited(
+    keyId: string,
+    modelName: string,
+    errorMessage: string
+  ): Promise<void> {
+    const key = await this.apiKeyRepo.findOne({ where: { id: keyId } });
+    if (!key) return;
+
+    const todayPT = this.getPacificDateString();
+    const usage: Record<string, OcrModelUsageEntry> = {
+      ...(key.modelUsage || {})
+    };
+    const prev = usage[modelName];
+    const requestsToday =
+      prev && prev.date === todayPT ? prev.requestsToday || 0 : 0;
+
+    if (this.isDailyQuotaMessage(errorMessage)) {
+      usage[modelName] = {
+        date: todayPT,
+        requestsToday,
+        rpdExhausted: true,
+        rpmCooldownUntil: null
+      };
+    } else {
+      const delayMs = this.parseRetryDelayMs(errorMessage);
+      usage[modelName] = {
+        date: todayPT,
+        requestsToday,
+        rpdExhausted: prev?.date === todayPT ? Boolean(prev.rpdExhausted) : false,
+        rpmCooldownUntil: new Date(Date.now() + delayMs).toISOString()
+      };
+    }
+
+    await this.apiKeyRepo.update(keyId, {
+      modelUsage: usage,
+      lastError: errorMessage.slice(0, 1000)
+    });
+  }
+
+  async markRateLimited(keyId: string, errorMessage: string): Promise<void> {
+    const isDailyExhausted = this.isDailyQuotaMessage(errorMessage);
     const updatePayload: Partial<OcrApiKey> = {
       lastError: errorMessage.slice(0, 1000)
     };
@@ -154,7 +280,8 @@ export class KeyRotationService {
     await this.apiKeyRepo.update(keyId, {
       rpmCooldownUntil: null,
       rpdExhaustedDate: null,
-      lastError: null
+      lastError: null,
+      modelUsage: null
     });
   }
 }

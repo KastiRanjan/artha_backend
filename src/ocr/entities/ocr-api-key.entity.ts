@@ -1,6 +1,13 @@
 import { CustomBaseEntity } from 'src/common/entity/custom-base.entity';
 import { Column, Entity } from 'typeorm';
 
+export interface OcrModelUsageEntry {
+  date: string; // YYYY-MM-DD (America/Los_Angeles)
+  requestsToday: number;
+  rpmCooldownUntil?: string | null;
+  rpdExhausted?: boolean;
+}
+
 @Entity('ocr_api_keys')
 export class OcrApiKey extends CustomBaseEntity {
   @Column({ length: 100 })
@@ -29,4 +36,7 @@ export class OcrApiKey extends CustomBaseEntity {
 
   @Column({ type: 'text', nullable: true })
   lastError?: string | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  modelUsage?: Record<string, OcrModelUsageEntry> | null;
 }

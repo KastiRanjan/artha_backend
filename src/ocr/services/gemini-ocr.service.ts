@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { GoogleGenAI, Type } from '@google/genai';
 import { OcrDocType } from '../entities/ocr-document.entity';
 import { OcrExtractionPayload } from '../interfaces/ocr-extracted.interface';
+import { OCR_MODEL_CATALOG } from '../interfaces/ocr-models.constant';
 import { KeyRotationService } from './key-rotation.service';
 
 export class AllKeysCooldownError extends Error {
@@ -19,12 +20,7 @@ export interface GeminiOcrResult {
   keyId: string;
 }
 
-const DEFAULT_MODEL_CHAIN = [
-  'gemini-3.8-flash',
-  'gemini-3.6-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-4-hydrogen'
-];
+const DEFAULT_MODEL_CHAIN = OCR_MODEL_CATALOG.map((m) => m.id);
 
 const NEPALI_DIGIT_MAP: Record<string, string> = {
   '०': '0',
@@ -254,9 +250,28 @@ export class GeminiOcrService {
 
       const ai = new GoogleGenAI({ apiKey });
       let rotateToNextKey = false;
+      let rateLimitMsgForKey: string | null = null;
+      const availableModels = this.keyRotationService.getAvailableModelsForKey(
+        keyEntity,
+        models
+      );
 
-      for (const modelName of models) {
+      if (availableModels.length === 0) {
+        await this.keyRotationService.markRateLimited(
+          keyEntity.id,
+          'All models on this key are currently rate-limited or daily-exhausted.'
+        );
+        continue;
+      }
+
+      for (const modelName of availableModels) {
         try {
+          const isGemma = modelName.startsWith('gemma-');
+          const systemPrompt = this.buildSystemPrompt(
+            params.companyName,
+            params.panVatNo
+          );
+
           const response = await ai.models.generateContent({
             model: modelName,
             contents: [
@@ -266,17 +281,18 @@ export class GeminiOcrService {
                   data: params.imageBase64
                 }
               },
-              'Extract all structured fields from this document image into the required JSON schema.'
+              isGemma
+                ? `${systemPrompt}\n\nReturn ONLY a single valid JSON object (no markdown fences) with keys: doc_type ("PURCHASE_INVOICE" | "SALES_INVOICE" | "BANK_STATEMENT" | "UNKNOWN"), confidence_notes (string), invoice (object or null), bank_statement (object or null).`
+                : 'Extract all structured fields from this document image into the required JSON schema.'
             ],
-            config: {
-              systemInstruction: this.buildSystemPrompt(
-                params.companyName,
-                params.panVatNo
-              ),
-              responseMimeType: 'application/json',
-              responseSchema: OCR_RESPONSE_SCHEMA as any,
-              temperature: 0.1
-            }
+            config: isGemma
+              ? { temperature: 0.1 }
+              : {
+                  systemInstruction: systemPrompt,
+                  responseMimeType: 'application/json',
+                  responseSchema: OCR_RESPONSE_SCHEMA as any,
+                  temperature: 0.1
+                }
           });
 
           const rawText = response.text;
@@ -301,7 +317,7 @@ export class GeminiOcrService {
               ? parsed.bank_statement || { transactions: [] }
               : parsed.invoice || { items: [] };
 
-          await this.keyRotationService.markSuccess(keyEntity.id);
+          await this.keyRotationService.markSuccess(keyEntity.id, modelName);
 
           return {
             docType,
@@ -322,9 +338,16 @@ export class GeminiOcrService {
           }
 
           if (this.isRateLimitError(msg)) {
-            await this.keyRotationService.markRateLimited(keyEntity.id, msg);
-            rotateToNextKey = true;
-            break;
+            this.logger.warn(
+              `Rate limit on ${modelName} for key ${keyEntity.label}; trying next fallback model on same key.`
+            );
+            await this.keyRotationService.markModelRateLimited(
+              keyEntity.id,
+              modelName,
+              msg
+            );
+            rateLimitMsgForKey = msg;
+            continue;
           }
 
           if (this.isAuthOrPermissionError(msg)) {
@@ -343,6 +366,14 @@ export class GeminiOcrService {
           await this.keyRotationService.markError(keyEntity.id, msg);
           throw new Error(`OCR extraction failed (${modelName}): ${msg}`);
         }
+      }
+
+      if (rateLimitMsgForKey && !rotateToNextKey) {
+        await this.keyRotationService.markRateLimited(
+          keyEntity.id,
+          rateLimitMsgForKey
+        );
+        rotateToNextKey = true;
       }
 
       if (!rotateToNextKey) {
