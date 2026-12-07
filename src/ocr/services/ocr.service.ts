@@ -6,7 +6,8 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
+import { UserEntity } from 'src/auth/entity/user.entity';
 import { Customer } from 'src/customers/entities/customer.entity';
 import { CreateApiKeyDto } from '../dto/create-api-key.dto';
 import { CreateBatchDto } from '../dto/create-batch.dto';
@@ -35,6 +36,8 @@ export class OcrService {
     private readonly docRepo: Repository<OcrDocument>,
     @InjectRepository(Customer)
     private readonly customerRepo: Repository<Customer>,
+    @InjectRepository(UserEntity)
+    private readonly userRepo: Repository<UserEntity>,
     private readonly cryptoService: OcrCryptoService,
     private readonly keyRotationService: KeyRotationService,
     private readonly workerService: OcrWorkerService
@@ -119,11 +122,33 @@ export class OcrService {
 
   // ==================== BATCHES ====================
 
+  private async buildUserMap(
+    rawIds: Array<string | null | undefined>
+  ): Promise<Record<string, { id: string; name: string; avatar?: string | null }>> {
+    const uniqueIds = Array.from(
+      new Set(rawIds.filter((id): id is string => Boolean(id)))
+    );
+    if (uniqueIds.length === 0) return {};
+
+    const users = await this.userRepo.find({
+      where: { id: In(uniqueIds) },
+      select: ['id', 'name', 'avatar']
+    });
+
+    const map: Record<string, { id: string; name: string; avatar?: string | null }> = {};
+    for (const u of users) {
+      map[u.id] = { id: u.id, name: u.name, avatar: u.avatar || null };
+    }
+    return map;
+  }
+
   async listBatches() {
     const batches = await this.batchRepo.find({
       relations: ['documents', 'customer'],
       order: { createdAt: 'DESC' }
     });
+
+    const userMap = await this.buildUserMap(batches.map((b) => b.createdBy));
 
     return batches.map((batch) => {
       const docs = batch.documents || [];
@@ -135,6 +160,8 @@ export class OcrService {
         companyName: batch.companyName,
         panVatNo: batch.panVatNo,
         status: batch.status,
+        createdBy: batch.createdBy || null,
+        createdByUser: batch.createdBy ? userMap[batch.createdBy] || null : null,
         createdAt: batch.createdAt,
         updatedAt: batch.updatedAt,
         counts: {
@@ -193,9 +220,24 @@ export class OcrService {
       (a, b) => a.pageNumber - b.pageNumber
     );
 
+    const userMap = await this.buildUserMap([
+      batch.createdBy,
+      ...orderedDocs.map((d) =>
+        d.verifiedBy || (d.status === OcrDocStatus.VERIFIED ? d.updatedBy : null)
+      )
+    ]);
+
     return {
       ...batch,
-      documents: orderedDocs
+      createdByUser: batch.createdBy ? userMap[batch.createdBy] || null : null,
+      documents: orderedDocs.map((d) => {
+        const verifierId =
+          d.verifiedBy || (d.status === OcrDocStatus.VERIFIED ? d.updatedBy : null);
+        return {
+          ...d,
+          verifiedByUser: verifierId ? userMap[verifierId] || null : null
+        };
+      })
     };
   }
 
@@ -210,6 +252,10 @@ export class OcrService {
 
     for (const doc of batch.documents || []) {
       this.removeDiskFile(doc.imageUrl);
+    }
+    const batchDir = path.join(process.cwd(), 'public', 'document', 'ocr', id);
+    if (fs.existsSync(batchDir)) {
+      fs.rmSync(batchDir, { recursive: true, force: true });
     }
 
     await this.batchRepo.delete(id);
@@ -256,13 +302,26 @@ export class OcrService {
       0
     );
 
+    const batchDir = path.join(
+      process.cwd(),
+      'public',
+      'document',
+      'ocr',
+      batchId
+    );
+    if (!fs.existsSync(batchDir)) {
+      fs.mkdirSync(batchDir, { recursive: true });
+    }
+
     const createdDocs: OcrDocument[] = [];
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      const normalized = file.path
-        .replace(/\\/g, '/')
-        .replace(/^public\//, '');
-      const imageUrl = `/${normalized}`;
+      const fileName = path.basename(file.path);
+      const targetPath = path.join(batchDir, fileName);
+      if (file.path !== targetPath && fs.existsSync(file.path)) {
+        fs.renameSync(file.path, targetPath);
+      }
+      const imageUrl = `/document/ocr/${batchId}/${fileName}`;
 
       const doc = this.docRepo.create({
         batchId,
@@ -307,6 +366,10 @@ export class OcrService {
 
     if (dto.status !== undefined) {
       doc.status = dto.status;
+      if (dto.status === OcrDocStatus.VERIFIED) {
+        doc.verifiedBy = userId || null;
+        doc.verifiedAt = new Date();
+      }
     }
     doc.updatedBy = userId;
 

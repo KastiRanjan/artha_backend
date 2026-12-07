@@ -63,4 +63,10 @@ export class OcrDocument extends CustomBaseEntity {
 
   @Column({ length: 60, nullable: true })
   modelUsed?: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  verifiedBy?: string | null;
+
+  @Column({ type: 'timestamp', nullable: true })
+  verifiedAt?: Date | null;
 }

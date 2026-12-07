@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Customer } from 'src/customers/entities/customer.entity';
+import { UserEntity } from 'src/auth/entity/user.entity';
 import { NotificationModule } from 'src/notification/notification.module';
 import { OcrApiKey } from './entities/ocr-api-key.entity';
 import { OcrBatch } from './entities/ocr-batch.entity';
@@ -14,7 +15,13 @@ import { OcrService } from './services/ocr.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([OcrApiKey, OcrBatch, OcrDocument, Customer]),
+    TypeOrmModule.forFeature([
+      OcrApiKey,
+      OcrBatch,
+      OcrDocument,
+      Customer,
+      UserEntity
+    ]),
     NotificationModule
   ],
   controllers: [OcrController],
