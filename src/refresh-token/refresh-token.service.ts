@@ -241,6 +241,10 @@ export class RefreshTokenService {
   }
 
   async getRefreshTokenGroupedData(field: string) {
+    const allowedFields = new Set(['os', 'browser']);
+    if (!allowedFields.has(field)) {
+      throw new ForbiddenException('Invalid grouping field');
+    }
     return this.repository
       .createQueryBuilder('token')
       .select(`token.${field} AS type`)

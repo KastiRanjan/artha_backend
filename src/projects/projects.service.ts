@@ -667,11 +667,14 @@ export class ProjectsService implements OnModuleInit {
       ...otherUpdates
     } = effectiveUpdateDto as UpdateProjectDto;
 
+    // Capture previous status BEFORE mutating project with otherUpdates
+    const previousStatus = project.status;
+
     // Update project properties with the new values for simple fields
     Object.assign(project, otherUpdates);
 
     // If status is transitioning to completed, stamp completedAt and completedInWorkingYear
-    if (effectiveUpdateDto.status === 'completed' && project.status !== 'completed') {
+    if (effectiveUpdateDto.status === 'completed' && previousStatus !== 'completed') {
       project.completedAt = new Date();
       const today = new Date();
       const allWY = await this.workingYearRepository.find();
@@ -681,7 +684,7 @@ export class ProjectsService implements OnModuleInit {
         project.completedInWorkingYear = compWY;
         project.completedInWorkingYearId = compWY.id;
       }
-    } else if (effectiveUpdateDto.status && effectiveUpdateDto.status !== 'completed' && project.status === 'completed') {
+    } else if (effectiveUpdateDto.status && effectiveUpdateDto.status !== 'completed' && previousStatus === 'completed') {
       project.completedAt = null;
       project.completedInWorkingYear = null;
       project.completedInWorkingYearId = null;
@@ -791,18 +794,18 @@ export class ProjectsService implements OnModuleInit {
       if (natureOfWorkGroup === undefined) {
         if (natureOfWorkEntity.groupId) {
           const inheritedGroup = await this.natureOfWorkGroupRepository.findOne({ where: { id: natureOfWorkEntity.groupId } });
-          project.natureOfWorkGroup = inheritedGroup || (undefined as any);
-          project.natureOfWorkGroupId = inheritedGroup?.id || (undefined as any);
+          project.natureOfWorkGroup = inheritedGroup || null;
+          project.natureOfWorkGroupId = inheritedGroup?.id || null;
         } else {
-          project.natureOfWorkGroup = undefined as any;
-          project.natureOfWorkGroupId = undefined as any;
+          project.natureOfWorkGroup = null;
+          project.natureOfWorkGroupId = null;
         }
       }
     }
 
     if (natureOfWorkGroup !== undefined) {
       if (!natureOfWorkGroup) {
-        project.natureOfWorkGroup = undefined as any;
+        project.natureOfWorkGroup = null;
         project.natureOfWorkGroupId = undefined as any;
       } else {
         const natureOfWorkGroupEntity = await this.natureOfWorkGroupRepository.findOne({ where: { id: natureOfWorkGroup } });
@@ -923,14 +926,12 @@ export class ProjectsService implements OnModuleInit {
     return { message: `Project with ID ${id} removed successfully` };
   }
   async findByUserId(id: string) {
-    const projects = await this.projectRepository.find({
-      where: {
-        users: {
-          id: id
-        }
-      },
-      relations: ['users', 'natureOfWork']
-    });
+    const projects = await this.projectRepository
+      .createQueryBuilder('project')
+      .innerJoin('project.users', 'filterUser', 'filterUser.id = :id', { id })
+      .leftJoinAndSelect('project.users', 'users')
+      .leftJoinAndSelect('project.natureOfWork', 'natureOfWork')
+      .getMany();
     
     if (!projects || projects.length === 0) {
       return [];

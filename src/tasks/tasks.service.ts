@@ -47,9 +47,10 @@ export class TasksService {
       .createQueryBuilder('task')
       .select('MAX(CAST(task.tcode AS INTEGER))', 'max')
       .where('task.project = :projectId', { projectId })
+      .andWhere("task.tcode ~ '^[0-9]+$'")
       .getRawOne();
 
-    const maxCode = result && result.max ? parseInt(result.max) : 0;
+    const maxCode = result && result.max ? parseInt(result.max, 10) : 0;
     const newCode = maxCode + 1;
     return newCode.toString();
   }

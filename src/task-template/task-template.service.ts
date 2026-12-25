@@ -129,26 +129,30 @@ export class TaskTemplateService {
 
     // Check for duplicate name if name is being changed
 
-    // Validate parent task if parentTaskId is provided
-    let parentTask = null;
-    if (parentTaskId) {
-      parentTask = await this.taskTemplateRepository.findOne({
-        where: { id: parentTaskId },
-        relations: ['subTasks']
-      });
+    // Validate parent task only when parentTaskId is explicitly provided in the update payload
+    let parentTask = existingTask.parentTask;
+    if (parentTaskId !== undefined) {
+      if (parentTaskId === null || parentTaskId === '') {
+        parentTask = null;
+      } else {
+        parentTask = await this.taskTemplateRepository.findOne({
+          where: { id: parentTaskId },
+          relations: ['subTasks']
+        });
 
-      if (!parentTask) {
-        throw new BadRequestException(`Parent task with ID ${parentTaskId} not found`);
-      }
+        if (!parentTask) {
+          throw new BadRequestException(`Parent task with ID ${parentTaskId} not found`);
+        }
 
-      // Validate that parent is a story if updating to task type
-      if (taskType === 'task' && parentTask.taskType !== 'story') {
-        throw new BadRequestException('Tasks can only be created under stories');
+        // Validate that parent is a story if updating to task type
+        if (taskType === 'task' && parentTask.taskType !== 'story') {
+          throw new BadRequestException('Tasks can only be created under stories');
+        }
       }
     }
 
     // Validate task type logic
-    if (taskType === 'task' && !parentTaskId) {
+    if (taskType === 'task' && !parentTask) {
       throw new BadRequestException('Tasks must have a parent story');
     }
 

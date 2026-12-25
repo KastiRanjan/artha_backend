@@ -64,6 +64,7 @@ import { ClientGroupsModule } from './client-groups/client-groups.module';
 import { PhonebookModule } from './phonebook/phonebook.module';
 import { TrainingModule } from './training/training.module';
 import { OcrModule } from './ocr/ocr.module';
+import { McpModule } from './mcp/mcp.module';
 // import { SocketTestGateway } from './socket-test.gateway';
 
 // const appConfig = config.get('app');
@@ -96,7 +97,18 @@ import { OcrModule } from './ocr/ocr.module';
     ServeStaticModule.forRoot({
       rootPath: join(__dirname, '..', 'public'),
       serveRoot: '/',
-      exclude: ['/api*', '/socket.io*', '/document/client-reports*']
+      exclude: [
+        '/api*',
+        '/socket.io*',
+        '/mcp*',
+        '/.well-known*',
+        '/document/client-reports*',
+        '/document/bank*',
+        '/document/contract*',
+        '/document/user*',
+        '/document/dsa*',
+        '/document/ocr*',
+      ],
     }),
   AuthModule,
   RolesModule,
@@ -142,7 +154,8 @@ import { OcrModule } from './ocr/ocr.module';
   ClientGroupsModule,
   PhonebookModule,
   TrainingModule,
-  OcrModule
+  OcrModule,
+  McpModule
   ],
   providers: [
     {

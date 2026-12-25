@@ -24,22 +24,7 @@ export class CalendarController {
     return this.calendarService.findAll();
   }
 
-  @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.calendarService.findOne(id);
-  }
-
-  @Patch(':id')
-  update(@Param('id') id: string, @Body() updateCalendarDto: UpdateCalendarDto) {
-    return this.calendarService.update(id, updateCalendarDto);
-  }
-
-  @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.calendarService.remove(id);
-  }
-
-  // BS/AD conversion endpoints
+  // BS/AD conversion endpoints (declared before :id to avoid route shadowing)
   @Get('convert/ad-to-bs')
   adToBs(@Query('adDate') adDate: string) {
     return { bsDate: CalendarUtil.adToBs(adDate) };
@@ -55,5 +40,20 @@ export class CalendarController {
   getMonth(@Query('year') year: string, @Query('month') month: string, @Query('calendarType') calendarType: 'AD' | 'BS' = 'AD') {
     // For now, just return all entries for the month; can be enhanced
     return this.calendarService.getMonth(year, month, calendarType);
+  }
+
+  @Get(':id')
+  findOne(@Param('id') id: string) {
+    return this.calendarService.findOne(id);
+  }
+
+  @Patch(':id')
+  update(@Param('id') id: string, @Body() updateCalendarDto: UpdateCalendarDto) {
+    return this.calendarService.update(id, updateCalendarDto);
+  }
+
+  @Delete(':id')
+  remove(@Param('id') id: string) {
+    return this.calendarService.remove(id);
   }
 }

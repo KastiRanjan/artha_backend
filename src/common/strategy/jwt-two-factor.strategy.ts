@@ -10,6 +10,8 @@ import { CustomHttpException } from 'src/exception/custom-http.exception';
 import { JwtPayloadDto } from 'src/auth/dto/jwt-payload.dto';
 import { UserEntity } from 'src/auth/entity/user.entity';
 import { UserRepository } from 'src/auth/user.repository';
+import { UserStatusEnum } from 'src/auth/user-status.enum';
+import { UnauthorizedException } from 'src/exception/unauthorized.exception';
 
 @Injectable()
 export class JwtTwoFactorStrategy extends PassportStrategy(
@@ -35,7 +37,10 @@ export class JwtTwoFactorStrategy extends PassportStrategy(
     const user = await this.userRepository.findOne(subject, {
       relations: ['role', 'role.permission']
     });
-    if (!user?.isTwoFAEnabled) {
+    if (!user || user.status !== UserStatusEnum.ACTIVE) {
+      throw new UnauthorizedException();
+    }
+    if (!user.isTwoFAEnabled) {
       return user;
     }
     if (isTwoFAAuthenticated) {

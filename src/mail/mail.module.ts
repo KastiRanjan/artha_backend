@@ -24,17 +24,22 @@ import { Holiday } from 'src/holiday/entities/holiday.entity';
 import { Project } from 'src/projects/entities/project.entity';
 
 const mailConfig = {
-  host: 'smtp.mailtrap.io',
-  port: 2525,
-  user: process.env.MAIL_USER || '92a3a402cff43b',
-  pass: process.env.MAIL_PASS || '7b68114288934b',
-  from: 'truthycms',
-  fromMail: 'truthycms@gmail.com',
-  preview: true,
+  host: process.env.MAIL_HOST || 'smtp.mailtrap.io',
+  port: Number(process.env.MAIL_PORT || 2525),
+  user: process.env.MAIL_USER || '',
+  pass: process.env.MAIL_PASS || '',
+  from: process.env.MAIL_FROM || 'artha',
+  fromMail: process.env.MAIL_FROM || 'noreply@artha.com',
+  preview: false,
   secure: false,
   ignoreTLS: true,
-  queueName: 'truthy-mail',
+  queueName: 'artha-mail',
 };
+
+const isMailDryRun = (): boolean =>
+  process.env.MAIL_DRY_RUN === 'true' ||
+  process.env.MAIL_ENABLED === 'false' ||
+  process.env.NODE_ENV === 'test';
 
 @Module({
   imports: [
@@ -54,16 +59,42 @@ const mailConfig = {
     ]),
     EmailTemplateModule,
     MailerModule.forRootAsync({
-      useFactory: () => ({
-        transport: {
-          host: process.env.MAIL_HOST || mailConfig.host,
-          port: process.env.MAIL_PORT || mailConfig.port,
-          auth: {
-            user: process.env.MAIL_USER || mailConfig.user,
-            pass: process.env.MAIL_PASS || mailConfig.pass,
+      useFactory: () => {
+        if (isMailDryRun()) {
+          return {
+            verifyTransporters: false,
+            transport: {
+              name: 'dry-run',
+              version: '1.0.0',
+              verify: () => Promise.resolve(true),
+              send: (mail: any, callback: any) => {
+                const messageId = `dry-run-${Date.now()}@artha.local`;
+                callback(null, {
+                  envelope: mail?.message?.getEnvelope?.(),
+                  messageId,
+                  accepted: [],
+                  rejected: [],
+                  pending: [],
+                  response: 'MAIL_DRY_RUN suppressed',
+                });
+              },
+            },
+          };
+        }
+        return {
+          transport: {
+            host: process.env.MAIL_HOST || mailConfig.host,
+            port: Number(process.env.MAIL_PORT || mailConfig.port),
+            auth:
+              process.env.MAIL_USER || mailConfig.user
+                ? {
+                    user: process.env.MAIL_USER || mailConfig.user,
+                    pass: process.env.MAIL_PASS || mailConfig.pass,
+                  }
+                : undefined,
           },
-        },
-      }),
+        };
+      },
     }),
   ],
   controllers: [MailSettingsController, DailyReportController],

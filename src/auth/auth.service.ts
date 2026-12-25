@@ -133,25 +133,42 @@ export class AuthService {
   /**
    * add new user
    * @param createUserDto
+   * @param isPublicRegistration when true, forces INACTIVE status and lowest-privilege role
    */
   async create(
-    createUserDto: DeepPartial<UserEntity>
+    createUserDto: DeepPartial<UserEntity>,
+    isPublicRegistration = false,
   ): Promise<UserSerializer> {
     const token = await this.generateUniqueToken(12);
-    if (!createUserDto.status) {
-      createUserDto.roleId = '7c9f6f7a-3a6a-46ea-8c1f-64c1e9f2f7f7';
+    if (isPublicRegistration) {
+      createUserDto.status = UserStatusEnum.INACTIVE;
+      // Never grant administrator on public self-registration; assign lowest-privilege role if available
+      const defaultRole = await this.userRepository.manager
+        .getRepository('role')
+        .createQueryBuilder('role')
+        .where('LOWER(role.name) IN (:...names)', {
+          names: ['auditjunior', 'user', 'employee'],
+        })
+        .getOne();
+      if (defaultRole) {
+        createUserDto.roleId = (defaultRole as any).id;
+      } else {
+        delete createUserDto.roleId;
+      }
     }
-    createUserDto.tokenValidityDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 1 week
+    createUserDto.tokenValidityDate = new Date(
+      Date.now() + 7 * 24 * 60 * 60 * 1000,
+    ); // 1 week
     const isEmailAlreadyExist = await this.userRepository.findOne({
       where: { email: createUserDto.email },
-      select: ['id']
+      select: ['id'],
     });
 
     if (isEmailAlreadyExist) {
       throw new BadRequestException('Email already exist');
     }
 
-    const registerProcess = !createUserDto.status;
+    const registerProcess = isPublicRegistration || !createUserDto.status;
     const user = await this.userRepository.store(createUserDto, token);
 
     const subject = registerProcess ? 'Account created' : 'Set Password';
@@ -159,8 +176,6 @@ export class AuthService {
     const slug = registerProcess ? 'activate-account' : 'new-user-set-password';
     const linkLabel = registerProcess ? 'Activate Account' : 'Set Password';
     await this.sendMailToUser(user, subject, link, slug, linkLabel);
-
-    //add other details after user created
 
     return user;
   }
@@ -361,17 +376,21 @@ export class AuthService {
   }
 
   /**
-   * Get all users for export with full relations (profile, department, bank_detail, projects)
+   * Get all users for export with full relations (sanitized: never leaks password/salt/2FA/token)
    */
   async findAllExport(status?: string) {
     const where: any = {};
     if (status && status !== 'all') {
       where.status = status;
     }
-    return this.userRepository.find({
+    const users = await this.userRepository.find({
       where,
       relations: ['role', 'profile', 'profile.department', 'bank_detail', 'projects'],
       order: { createdAt: 'DESC' }
+    });
+    return users.map((u: any) => {
+      const { password, salt, twoFASecret, twoFAThrottleTime, token, ...safeUser } = u;
+      return safeUser;
     });
   }
 
@@ -568,8 +587,10 @@ export class AuthService {
       characters += numericalLetters;
     }
     const charactersLength = characters.length;
+    const crypto = require('crypto');
+    const bytes: Buffer = crypto.randomBytes(length);
     for (let i = 0; i < length; i++) {
-      result += characters.charAt(Math.floor(Math.random() * charactersLength));
+      result += characters.charAt(bytes[i] % charactersLength);
     }
     return result;
   }

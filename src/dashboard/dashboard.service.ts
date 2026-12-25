@@ -393,8 +393,8 @@ export class DashboardService {
         COUNT(*) FILTER (WHERE t."createdAt" >= $2) as weekly,
         COUNT(*) FILTER (WHERE t.status != 'done') as pending
       FROM task t
-      INNER JOIN task_user tu ON tu."taskId" = t.id
-      WHERE tu."userId" = $3`,
+      INNER JOIN task_user tu ON tu."userId" = t.id
+      WHERE tu."taskId" = $3`,
       [oneMonthAgo, oneWeekAgo, user?.id]
     ).then(r => ({ recent: Number(r[0]?.recent || 0), weekly: Number(r[0]?.weekly || 0), pending: Number(r[0]?.pending || 0) })).catch(() => ({ recent: 0, weekly: 0, pending: 0 }));
 

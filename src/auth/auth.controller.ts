@@ -62,7 +62,14 @@ export class AuthController {
     @Body(ValidationPipe)
     registerUserDto: RegisterUserDto
   ): Promise<UserSerializer> {
-    return this.authService.create(registerUserDto);
+    // Prevent mass-assignment of roleId, status, or privilege flags on public signup
+    const safeRegisterDto: any = {
+      username: registerUserDto.username,
+      email: registerUserDto.email,
+      name: registerUserDto.name,
+      password: registerUserDto.password,
+    };
+    return this.authService.create(safeRegisterDto, true);
   }
 
   @Public()
@@ -99,6 +106,7 @@ export class AuthController {
     return response.status(HttpStatus.OK).json({ token });
   }
 
+  @Public()
   @Post('/refresh')
   async refresh(
     @Req()
@@ -194,10 +202,25 @@ export class AuthController {
     @Body()
     updateUserDto: UpdateUserProfileDto
   ): Promise<UserSerializer> {
-    if (file) {
-      updateUserDto.avatar = file.filename;
+    // Explicit allowlist to prevent privilege escalation (e.g. roleId, status, isTwoFAEnabled)
+    const safeProfileUpdates: Partial<UserEntity> = {};
+    const allowedFields: Array<keyof UpdateUserProfileDto> = [
+      'username',
+      'email',
+      'name',
+      'address',
+      'contact',
+      'avatar',
+    ];
+    for (const field of allowedFields) {
+      if ((updateUserDto as any)?.[field] !== undefined) {
+        (safeProfileUpdates as any)[field] = (updateUserDto as any)[field];
+      }
     }
-    return this.authService.update(user.id, updateUserDto);
+    if (file) {
+      safeProfileUpdates.avatar = file.filename;
+    }
+    return this.authService.update(user.id, safeProfileUpdates);
   }
 
   @UseGuards(JwtTwoFactorGuard)
@@ -235,7 +258,7 @@ export class AuthController {
     return this.authService.listActiveUsers();
   }
 
-  @UseGuards(JwtTwoFactorGuard)
+  @UseGuards(JwtTwoFactorGuard, PermissionGuard)
   @Get('/users/export')
   exportUsers(@Query('status') status?: string) {
     return this.authService.findAllExport(status);

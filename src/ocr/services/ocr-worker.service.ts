@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as fs from 'fs';
@@ -11,7 +11,7 @@ import { validateOcrMath } from '../interfaces/ocr-extracted.interface';
 import { AllKeysCooldownError, GeminiOcrService } from './gemini-ocr.service';
 
 @Injectable()
-export class OcrWorkerService {
+export class OcrWorkerService implements OnModuleInit {
   private readonly logger = new Logger(OcrWorkerService.name);
   private isProcessing = false;
 
@@ -23,6 +23,22 @@ export class OcrWorkerService {
     private readonly geminiOcrService: GeminiOcrService,
     private readonly notificationGateway: NotificationGateway
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    try {
+      const result = await this.docRepo.update(
+        { status: OcrDocStatus.PROCESSING },
+        { status: OcrDocStatus.QUEUED }
+      );
+      if (result.affected && result.affected > 0) {
+        this.logger.warn(
+          `Recovered ${result.affected} orphaned OCR document(s) stuck in PROCESSING back to QUEUED`
+        );
+      }
+    } catch (err) {
+      this.logger.warn(`OCR startup recovery skipped: ${err?.message || err}`);
+    }
+  }
 
   private emitOcrUpdate(
     batchId: string,

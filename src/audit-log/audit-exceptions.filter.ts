@@ -101,14 +101,15 @@ export class AuditExceptionsFilter implements ExceptionFilter {
         this.logger.error(`Failed to record error log in filter: ${e.message}`);
       });
 
-    // Deliver HTTP response
-    if (errorResponsePayload && typeof errorResponsePayload === 'object') {
+    // Deliver HTTP response (mask internal/DB details on 500 in production)
+    const isProd = process.env.NODE_ENV === 'production';
+    if (errorResponsePayload && typeof errorResponsePayload === 'object' && !(isProd && status >= 500)) {
       response.status(status).json(errorResponsePayload);
     } else {
       response.status(status).json({
         statusCode: status,
-        message: errorMessage,
-        error: errorName,
+        message: isProd && status >= 500 ? 'Internal server error' : errorMessage,
+        error: isProd && status >= 500 ? 'InternalServerError' : errorName,
         timestamp: new Date().toISOString(),
         path: endpoint,
       });

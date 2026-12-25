@@ -104,10 +104,6 @@ export const AuthenticatedDefaultRoutes: RoutePayloadInterface[] = [
     method: MethodList.GET
   },
   {
-    path: "/users/export",
-    method: MethodList.GET
-  },
-  {
     path: "/dashboard/os",
     method: MethodList.GET
   },

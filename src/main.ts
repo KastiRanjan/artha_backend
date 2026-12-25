@@ -81,7 +81,7 @@ async function bootstrap() {
     );
   }
 
-  // Setup CORS with dynamic configuration
+  // Add custom headers for MCP auth
   app.enableCors({
     origin: corsOrigins,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
@@ -92,9 +92,12 @@ async function bootstrap() {
       'X-Requested-With',
       'Accept',
       'Origin',
-      'Cookie'
+      'Cookie',
+      'X-MCP-API-Key',
+      'X-MCP-API-Secret',
+      'Mcp-Session-Id',
     ],
-    exposedHeaders: ['Set-Cookie'], // Allow frontend to see Set-Cookie headers
+    exposedHeaders: ['Set-Cookie', 'Mcp-Session-Id'], // Allow frontend to see Set-Cookie headers
     optionsSuccessStatus: 200 // For legacy browser support
   });
 
@@ -140,24 +143,28 @@ async function bootstrap() {
 
   app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('Artha API')
-    .setDescription('The Artha API description')
-    .setVersion('1.0')
-    .addBearerAuth()
-    .build();
-  const customOptions: SwaggerCustomOptions = {
-    swaggerOptions: {
-      persistAuthorization: true
-    },
-    customSiteTitle: 'Artha API'
-  };
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api-docs', app, document, {
-    ...customOptions,
-    customCss:
-      'https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/4.1.0/swagger-ui.min.css'
-  });
+  const enableSwagger =
+    !isProduction || process.env.ENABLE_SWAGGER === 'true';
+  if (enableSwagger) {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('Artha API')
+      .setDescription('The Artha API description')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .build();
+    const customOptions: SwaggerCustomOptions = {
+      swaggerOptions: {
+        persistAuthorization: true
+      },
+      customSiteTitle: 'Artha API'
+    };
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api-docs', app, document, {
+      ...customOptions,
+      customCss:
+        'https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/4.1.0/swagger-ui.min.css'
+    });
+  }
 
   useContainer(app.select(AppModule), {
     fallbackOnErrors: true
@@ -166,6 +173,7 @@ async function bootstrap() {
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,
+      whitelist: true,
       forbidUnknownValues: false
     })
   );

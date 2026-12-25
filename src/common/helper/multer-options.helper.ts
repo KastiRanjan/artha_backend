@@ -7,6 +7,25 @@ import { v4 as uuid } from 'uuid';
 import { CustomHttpException } from 'src/exception/custom-http.exception';
 import { StatusCodesList } from 'src/common/constants/status-codes-list.constants';
 
+const BLOCKED_EXTENSIONS = new Set([
+  '.html',
+  '.htm',
+  '.svg',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.ts',
+  '.php',
+  '.exe',
+  '.sh',
+  '.bat',
+  '.cmd',
+  '.ps1',
+  '.jsp',
+  '.asp',
+  '.aspx',
+]);
+
 export const multerOptionsHelper = (
   destinationPath: string,
   maxFileSize: number,
@@ -16,10 +35,16 @@ export const multerOptionsHelper = (
     fileSize: +maxFileSize
   },
   fileFilter: (req: any, file: any, cb: any) => {
-    // Create a regex pattern from allowed file types
-    const pattern = new RegExp(`\\/(${allowedFileTypes.join('|')})$`, 'i');
-    
-    if (file.mimetype.match(pattern)) {
+    const ext = extname(file.originalname || '').toLowerCase();
+    const extBare = ext.replace(/^\./, '');
+    const normalizedAllowed = allowedFileTypes.map((t) => t.toLowerCase());
+    const pattern = new RegExp(`\\/(${normalizedAllowed.join('|')})$`, 'i');
+
+    if (
+      !BLOCKED_EXTENSIONS.has(ext) &&
+      (extBare === '' || normalizedAllowed.includes(extBare) || (extBare === 'docx' && normalizedAllowed.includes('doc')) || (extBare === 'jpeg' && normalizedAllowed.includes('jpg'))) &&
+      file.mimetype.match(pattern)
+    ) {
       cb(null, true);
     } else {
       cb(

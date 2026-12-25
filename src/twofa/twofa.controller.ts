@@ -16,6 +16,7 @@ import { AuthService } from 'src/auth/auth.service';
 import { UserEntity } from 'src/auth/entity/user.entity';
 import { GetUser } from 'src/common/decorators/get-user.decorator';
 import { JwtAuthGuard } from 'src/common/guard/jwt-auth.guard';
+import JwtTwoFactorGuard from 'src/common/guard/jwt-two-factor.guard';
 import { TwofaCodeDto } from 'src/twofa/dto/twofa-code.dto';
 import { TwoFaStatusUpdateDto } from 'src/twofa/dto/twofa-status-update.dto';
 import { TwofaService } from 'src/twofa/twofa.service';
@@ -55,7 +56,7 @@ export class TwofaController {
 
   @Put()
   @HttpCode(HttpStatus.NO_CONTENT)
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtTwoFactorGuard)
   async toggleTwoFa(
     @Body()
     twofaStatusUpdateDto: TwoFaStatusUpdateDto,

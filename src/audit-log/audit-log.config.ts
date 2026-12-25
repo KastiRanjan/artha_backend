@@ -217,6 +217,10 @@ export const AUDIT_TABLES: string[] = [
   'client_report_files',
   'client_users',
   'client_report_document_types',
+
+  // MCP Server
+  'mcp_api_keys',
+  'mcp_oauth_clients',
 ];
 
 /**
@@ -225,10 +229,31 @@ export const AUDIT_TABLES: string[] = [
  */
 export const AUDIT_REDACTED_FIELDS: string[] = [
   'password',
+  'newPassword',
+  'oldPassword',
+  'confirmPassword',
   'salt',
   'token',
+  'accessToken',
+  'refreshToken',
+  'access_token',
+  'refresh_token',
   'twoFASecret',
   'twoFAThrottleTime',
+  'apiKey',
+  'api_key',
+  'apiSecret',
+  'api_secret',
+  'clientSecret',
+  'client_secret',
+  'clientSecretHash',
+  'secret',
+  'secretHash',
+  'authorization',
+  'cookie',
+  'x-mcp-api-key',
+  'x-mcp-api-secret',
+  'x-api-key',
 ];
 
 /**
@@ -252,18 +277,39 @@ export function shouldAuditTable(tableName: string): boolean {
   return false;
 }
 
+const REDACTED_KEYS_LOWER = new Set(
+  AUDIT_REDACTED_FIELDS.map((f) => f.toLowerCase()),
+);
+
 /**
- * Redact sensitive fields from an object
+ * Recursively redact sensitive fields from an object
  */
 export function redactSensitiveFields(
-  obj: Record<string, any> | null
+  obj: Record<string, any> | null,
+  seen = new WeakSet<object>(),
 ): Record<string, any> | null {
-  if (!obj) return null;
+  if (!obj || typeof obj !== 'object') return obj;
+  if (seen.has(obj)) return null;
+  seen.add(obj);
 
-  const redacted = { ...obj };
-  for (const field of AUDIT_REDACTED_FIELDS) {
-    if (field in redacted && redacted[field] !== undefined && redacted[field] !== null) {
-      redacted[field] = '[REDACTED]';
+  if (Array.isArray(obj)) {
+    return obj.map((item) =>
+      item && typeof item === 'object' ? redactSensitiveFields(item, seen) : item,
+    ) as any;
+  }
+
+  const redacted: Record<string, any> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (
+      REDACTED_KEYS_LOWER.has(key.toLowerCase()) &&
+      value !== undefined &&
+      value !== null
+    ) {
+      redacted[key] = '[REDACTED]';
+    } else if (value && typeof value === 'object' && !(value instanceof Date)) {
+      redacted[key] = redactSensitiveFields(value, seen);
+    } else {
+      redacted[key] = value;
     }
   }
   return redacted;

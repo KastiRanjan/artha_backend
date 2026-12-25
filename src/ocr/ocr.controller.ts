@@ -15,7 +15,7 @@ import {
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
-import { JwtAuthGuard } from 'src/common/guard/jwt-auth.guard';
+import JwtTwoFactorGuard from 'src/common/guard/jwt-two-factor.guard';
 import { multerOptionsHelper } from 'src/common/helper/multer-options.helper';
 import { CreateApiKeyDto } from './dto/create-api-key.dto';
 import { CreateBatchDto } from './dto/create-batch.dto';
@@ -25,14 +25,18 @@ import { OcrService } from './services/ocr.service';
 
 @ApiTags('ocr')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtTwoFactorGuard)
 @Controller('ocr')
 export class OcrController {
   constructor(private readonly ocrService: OcrService) {}
 
   private assertAdmin(req: any): void {
-    const roleName = req?.user?.role?.name?.toLowerCase();
-    if (roleName !== 'superuser' && roleName !== 'admin') {
+    const roleName = String(req?.user?.role?.name || '').toLowerCase();
+    if (
+      roleName !== 'superuser' &&
+      roleName !== 'administrator' &&
+      roleName !== 'admin'
+    ) {
       throw new ForbiddenException(
         'Only administrators can manage OCR Gemini API keys.'
       );

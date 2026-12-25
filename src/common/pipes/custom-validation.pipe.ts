@@ -9,17 +9,21 @@ import { validate, ValidationError } from 'class-validator';
 
 @Injectable()
 export class CustomValidationPipe implements PipeTransform<any> {
-  async transform(value: any, { metatype }: ArgumentMetadata) {
-    if (!metatype || !this.toValidate(metatype)) {
+  async transform(value: any, { metatype, type }: ArgumentMetadata) {
+    // Only validate standard HTTP inputs; never strip custom param decorators like @GetUser()
+    if (type === 'custom' || !metatype || !this.toValidate(metatype)) {
       return value;
     }
     const object = plainToClass(metatype, value);
-    const errors = await validate(object);
+    const errors = await validate(object, {
+      whitelist: true,
+      forbidUnknownValues: false,
+    });
     if (errors && errors.length > 0) {
       const translatedError = await this.transformError(errors);
       throw new UnprocessableEntityException(translatedError);
     }
-    return value;
+    return object;
   }
 
   async transformError(errors: ValidationError[]) {

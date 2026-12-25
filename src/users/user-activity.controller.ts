@@ -1,4 +1,4 @@
-import { Controller, Post, Body, UseGuards, Get } from '@nestjs/common';
+import { Controller, Post, Body, UseGuards, Get, ForbiddenException } from '@nestjs/common';
 import JwtTwoFactorGuard from 'src/common/guard/jwt-two-factor.guard';
 import { UserHistoryService } from './services/user-history.service';
 import { HistoryActionType } from './entities/user.history.entity';
@@ -6,54 +6,45 @@ import { UsersService } from './users.service';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { GetUser } from 'src/common/decorators/get-user.decorator';
 import { UserEntity } from 'src/auth/entity/user.entity';
-import { Public } from 'src/common/decorators/public.decorator';
 import { Logger } from '@nestjs/common';
 
 @ApiTags('activity')
 @Controller('users/activity')
 @ApiBearerAuth()
+@UseGuards(JwtTwoFactorGuard)
 export class UserActivityController {
   constructor(
     private readonly userHistoryService: UserHistoryService,
     private readonly usersService: UsersService,
   ) {}
 
-  @Public()
   @Get('test')
   testActivityEndpoint() {
     Logger.log('Test activity endpoint called');
     return { success: true, message: 'Activity test endpoint is working' };
   }
 
-  @Public()
   @Post('track')
-  async trackUserActivity(@Body() activityData: { userId: string, timestamp: string }) {
-    // Log the request but sanitize the output to prevent sensitive data exposure    
-    // More robust validation
-    if (!activityData?.userId || typeof activityData.userId !== 'string' || activityData.userId.trim() === '') {
-      return { 
-        success: false, 
-        message: 'User ID is required for activity tracking' 
-      };
-    }
+  async trackUserActivity(
+    @GetUser() currentUser: UserEntity,
+    @Body() activityData: { userId?: string; timestamp?: string },
+  ) {
+    const roleName = String(currentUser?.role?.name || '').toLowerCase();
+    const isPrivileged = roleName === 'superuser' || roleName === 'administrator';
+    const targetUserId = isPrivileged && activityData?.userId ? activityData.userId : currentUser.id;
     
     try {
-      // Validate timestamp format
       let timestamp: Date;
       try {
-        timestamp = activityData.timestamp ? new Date(activityData.timestamp) : new Date();
-        
-        // Check if timestamp is valid
+        timestamp = activityData?.timestamp ? new Date(activityData.timestamp) : new Date();
         if (isNaN(timestamp.getTime())) {
-          throw new Error('Invalid timestamp format');
+          timestamp = new Date();
         }
-      } catch (dateError) {
-        Logger.warn(`Invalid timestamp provided: ${activityData.timestamp}`);
+      } catch {
         timestamp = new Date();
       }
-      
-      
-      const result = await this.usersService.updateLastActive(activityData.userId, timestamp);
+
+      const result = await this.usersService.updateLastActive(targetUserId, timestamp);
       
       if (!result.success) {
         return { 
@@ -76,41 +67,37 @@ export class UserActivityController {
     }
   }
 
-  @UseGuards(JwtTwoFactorGuard)
   @Post('track-authenticated')
   async trackActivity(
     @GetUser() currentUser: UserEntity,
-    @Body() body: { userId: string; timestamp: string },
+    @Body() body: { userId?: string; timestamp?: string },
   ) {
-    const { userId, timestamp } = body;
-    
-    // Ensure the user can only track their own activity unless they're an admin
-    if (userId !== currentUser.id && currentUser.role.name !== 'Admin') {
-      return { success: false, message: "Unauthorized to track other users' activity" };
+    const targetUserId = body?.userId || currentUser.id;
+    const roleName = String(currentUser?.role?.name || '').toLowerCase();
+    const isPrivileged = roleName === 'superuser' || roleName === 'administrator';
+
+    if (targetUserId !== currentUser.id && !isPrivileged) {
+      throw new ForbiddenException("Unauthorized to track other users' activity");
     }
+    const ts = body?.timestamp || new Date().toISOString();
+    await this.usersService.updateLastActive(targetUserId, new Date(ts));
     
-    // Update the lastActiveAt field in the user entity
-    await this.usersService.updateLastActive(userId, new Date(timestamp));
-    
-    // Also record this as a history event (low priority)
     try {
-      // Get the user entity objects
-      const user = await this.usersService.findOne(userId);
+      const user = await this.usersService.findOne(targetUserId);
       
       await this.userHistoryService.createHistoryRecord(
         user,
-        currentUser, // The current user who reported the activity
+        currentUser,
         HistoryActionType.OTHER,
         'lastActiveAt',
         null,
-        timestamp,
+        ts,
         'User activity detected'
       );
     } catch (error) {
-      // Non-critical error, just log it
-      console.error('Failed to record user activity history:', error);
+      Logger.warn(`Failed to record user activity history: ${error?.message || error}`);
     }
 
-    return { success: true, timestamp };
+    return { success: true, timestamp: ts };
   }
 }

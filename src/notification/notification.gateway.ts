@@ -12,9 +12,25 @@ import { AuthService } from 'src/auth/auth.service';
 import { Inject, forwardRef, Logger } from '@nestjs/common';
 import * as jwt from 'jsonwebtoken';
 
+const getAllowedWsOrigins = (): string[] | boolean => {
+  const origins: string[] = [];
+  if (process.env.FRONTEND_URL) origins.push(process.env.FRONTEND_URL);
+  if (process.env.CLIENT_PORTAL_URL) origins.push(process.env.CLIENT_PORTAL_URL);
+  if (process.env.BACKEND_URL) origins.push(process.env.BACKEND_URL);
+  if (process.env.NODE_ENV !== 'production') {
+    origins.push(
+      'http://localhost:5173',
+      'http://localhost:5174',
+      'http://localhost:3000',
+      'http://localhost:4173',
+    );
+  }
+  return origins.length > 0 ? origins : false;
+};
+
 @WebSocketGateway({
   cors: {
-    origin: '*',
+    origin: getAllowedWsOrigins(),
     credentials: true,
   },
   pingInterval: 10000,
@@ -45,7 +61,8 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
           : undefined);
 
       if (!token) {
-        this.logger.debug(`Socket connection without token (socket ${socket.id})`);
+        this.logger.warn(`Disconnecting unauthenticated socket (${socket.id})`);
+        socket.disconnect();
         return;
       }
 

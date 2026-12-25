@@ -6,6 +6,7 @@ import * as config from 'config';
 
 import { UserRepository } from 'src/auth/user.repository';
 import { UserEntity } from 'src/auth/entity/user.entity';
+import { UserStatusEnum } from 'src/auth/user-status.enum';
 import { JwtPayloadDto } from 'src/auth/dto/jwt-payload.dto';
 import { UnauthorizedException } from 'src/exception/unauthorized.exception';
 
@@ -26,7 +27,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt-strategy') {
   }
 
   /**
-   * Validate if user exists and return user entity
+   * Validate if user exists, is active, and return user entity
    * @param payload
    */
   async validate(payload: JwtPayloadDto): Promise<UserEntity> {
@@ -36,7 +37,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt-strategy') {
       where: { id: subject },
       relations: ['role', 'role.permission']
     });
-    if (!user) {
+    if (!user || user.status !== UserStatusEnum.ACTIVE) {
       throw new UnauthorizedException();
     }
     return user;

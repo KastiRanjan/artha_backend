@@ -212,8 +212,10 @@ export class UserEntity extends CustomBaseEntity {
   }
 
   async validatePassword(password: string): Promise<boolean> {
-    const hash = await bcrypt.hash(password, this.salt);
-    return hash === this.password;
+    if (!password || !this.password) {
+      return false;
+    }
+    return bcrypt.compare(password, this.password);
   }
 
   async hashPassword() {

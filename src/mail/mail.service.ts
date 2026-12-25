@@ -7,15 +7,48 @@ import { EmailTemplateAssignmentService } from 'src/mail/email-template-assignme
 @Injectable()
 export class MailService {
   private readonly logger = new Logger('MailService');
+  private readonly capturedEmails: Array<{
+    to: string | string[];
+    subject: string;
+    html: string;
+    from?: string;
+    slug?: string;
+    type?: string;
+    timestamp: Date;
+  }> = [];
 
   constructor(
-    // @InjectQueue(config.get('mail.queueName'))
-    // private mailQueue: Queue,
     private readonly emailTemplateService: EmailTemplateService,
     private mailerService: MailerService,
     @Optional()
     private readonly assignmentService?: EmailTemplateAssignmentService,
   ) {}
+
+  private isDryRun(): boolean {
+    return (
+      process.env.MAIL_DRY_RUN === 'true' ||
+      process.env.MAIL_ENABLED === 'false' ||
+      process.env.NODE_ENV === 'test'
+    );
+  }
+
+  getCapturedEmails() {
+    return [...this.capturedEmails];
+  }
+
+  clearCapturedEmails(): void {
+    this.capturedEmails.length = 0;
+  }
+
+  private escapeRegExp(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  private isSafeImageUrl(url: string): boolean {
+    const trimmed = url.trim();
+    if (!trimmed) return false;
+    return /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/public/');
+  }
 
   /**
    * Replace place holder
@@ -38,7 +71,7 @@ export class MailService {
       if (newStr.includes(placeHolder)) {
         const val =
           obj[key] !== undefined && obj[key] !== null ? String(obj[key]) : '';
-        newStr = newStr.replace(new RegExp(placeHolder, 'g'), val);
+        newStr = newStr.split(placeHolder).join(val);
       }
     });
 
@@ -120,7 +153,11 @@ export class MailService {
       };
 
       // Check if there's an image URL to attach
-      if (context.imageUrl && typeof context.imageUrl === 'string') {
+      if (
+        context.imageUrl &&
+        typeof context.imageUrl === 'string' &&
+        this.isSafeImageUrl(context.imageUrl)
+      ) {
         this.logger.log(`Email includes image: ${context.imageUrl}`);
 
         // Extract image name from URL
@@ -137,9 +174,25 @@ export class MailService {
 
         // Replace all occurrences of the image URL with the CID reference
         mailOptions.html = mailOptions.html.replace(
-          new RegExp(context.imageUrl, 'g'),
+          new RegExp(this.escapeRegExp(context.imageUrl), 'g'),
           'cid:notice-image',
         );
+      }
+
+      if (this.isDryRun()) {
+        this.capturedEmails.push({
+          to,
+          subject: mailOptions.subject,
+          html: mailOptions.html,
+          from: mailOptions.from,
+          slug,
+          type,
+          timestamp: new Date(),
+        });
+        this.logger.log(
+          `[MAIL_DRY_RUN] Suppressed real email to ${to} (subject: ${mailOptions.subject})`,
+        );
+        return true;
       }
 
       const result = await this.mailerService.sendMail(mailOptions);
@@ -153,7 +206,6 @@ export class MailService {
         `Failed to send email to ${to}: ${error.message}`,
         error.stack,
       );
-      console.error('Failed to send email', error);
       return false;
     }
   }
@@ -206,6 +258,22 @@ export class MailService {
     };
 
     try {
+      if (this.isDryRun()) {
+        this.capturedEmails.push({
+          to,
+          subject,
+          html,
+          from: mailOptions.from,
+          slug: template.slug,
+          type: 'test',
+          timestamp: new Date(),
+        });
+        this.logger.log(`[MAIL_DRY_RUN] Suppressed test email to ${to}`);
+        return {
+          success: true,
+          message: `[DRY RUN] Test email captured for ${to} (not sent)`,
+        };
+      }
       await this.mailerService.sendMail(mailOptions);
       return { success: true, message: `Test email sent to ${to}` };
     } catch (error) {
