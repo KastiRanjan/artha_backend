@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Project } from 'src/projects/entities/project.entity';
+import { Task } from 'src/tasks/entities/task.entity';
+import { Worklog } from 'src/worklog/entities/worklog.entity';
+import { Attendance } from 'src/attendence/entities/attendence.entity';
+import { Leave } from 'src/leave/entities/leave.entity';
 import { CreateUsersDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UserEntity } from 'src/auth/entity/user.entity';
@@ -14,6 +19,7 @@ import { UserEducationDetailEntity } from './entities/user.educationdetail.entit
 import { UserHistoryService } from './services/user-history.service';
 import { HistoryActionType } from './entities/user.history.entity';
 import { AuthService } from 'src/auth/auth.service';
+import { computeUserSummaryMetrics } from './utils/user-summary.helper';
 
 @Injectable()
 export class UsersService {
@@ -655,5 +661,175 @@ export class UsersService {
     
     // This should never happen in a production system
     throw new Error('No users found in the system for history tracking');
+  }
+
+  /**
+   * Admin / self summary & performance report for a single user
+   */
+  async getUserSummaryReport(userId: string, days?: number) {
+    const user = await this.userRepository.findOne({
+      where: { id: userId },
+      relations: ['role', 'profile', 'profile.department']
+    });
+    if (!user) {
+      throw new NotFoundException(`User ${userId} not found`);
+    }
+
+    const since =
+      days && days > 0 ? new Date(Date.now() - days * 86400000) : null;
+    const sinceDateStr = since ? since.toISOString().slice(0, 10) : null;
+    const manager = this.userRepository.manager;
+
+    const safeRun = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
+      try {
+        return await fn();
+      } catch (_err) {
+        return fallback;
+      }
+    };
+
+    const [projectsRaw, tasksRaw, worklogsRaw, attendanceRaw, leavesRaw] =
+      await Promise.all([
+        safeRun(async () => {
+          const qb = manager
+            .getRepository(Project)
+            .createQueryBuilder('project')
+            .leftJoin('project.users', 'member')
+            .leftJoin('project.projectLead', 'lead')
+            .leftJoin('project.projectManager', 'pm')
+            .where('member.id = :userId OR lead.id = :userId OR pm.id = :userId', {
+              userId
+            })
+            .select([
+              'project.id',
+              'project.name',
+              'project.status',
+              'project.endingDate',
+              'lead.id'
+            ])
+            .orderBy('project.updatedAt', 'DESC')
+            .take(50);
+          const rows = await qb.getMany();
+          const seen = new Set<string>();
+          return rows
+            .filter((p) => {
+              if (seen.has(p.id)) return false;
+              seen.add(p.id);
+              return true;
+            })
+            .map((p: any) => ({
+              id: p.id,
+              name: p.name,
+              status: p.status,
+              dueDate: p.endingDate || null,
+              isLead: p.projectLead?.id === userId
+            }));
+        }, []),
+        safeRun(async () => {
+          const qb = manager
+            .getRepository(Task)
+            .createQueryBuilder('task')
+            .innerJoin('task.assignees', 'assignee', 'assignee.id = :userId', {
+              userId
+            })
+            .leftJoinAndSelect('task.project', 'project')
+            .orderBy('task.updatedAt', 'DESC')
+            .take(100);
+          if (since) {
+            qb.andWhere('task.updatedAt >= :since', { since });
+          }
+          const rows = await qb.getMany();
+          return rows.map((t: any) => ({
+            id: t.id,
+            name: t.name,
+            status: t.status,
+            dueDate: t.dueDate || null,
+            projectName: t.project?.name || null
+          }));
+        }, []),
+        safeRun(async () => {
+          const qb = manager
+            .getRepository(Worklog)
+            .createQueryBuilder('worklog')
+            .leftJoinAndSelect('worklog.project', 'project')
+            .leftJoinAndSelect('worklog.task', 'task')
+            .where('worklog.userId = :userId', { userId })
+            .orderBy('worklog.startTime', 'DESC')
+            .take(200);
+          if (since) {
+            qb.andWhere('worklog.startTime >= :since', { since });
+          }
+          const rows = await qb.getMany();
+          return rows.map((w: any) => ({
+            id: w.id,
+            startTime: w.startTime || null,
+            endTime: w.endTime || null,
+            status: w.status,
+            description: w.description || '',
+            projectName: w.project?.name || null,
+            taskName: w.task?.name || null
+          }));
+        }, []),
+        safeRun(async () => {
+          const qb = manager
+            .getRepository(Attendance)
+            .createQueryBuilder('att')
+            .where('att.userId = :userId', { userId })
+            .orderBy('att.date', 'DESC')
+            .take(200);
+          if (sinceDateStr) {
+            qb.andWhere('att.date >= :sinceDateStr', { sinceDateStr });
+          }
+          return qb.getMany();
+        }, []),
+        safeRun(async () => {
+          const qb = manager
+            .getRepository(Leave)
+            .createQueryBuilder('leave')
+            .leftJoinAndSelect('leave.leaveType', 'leaveType')
+            .where('leave.userId = :userId', { userId })
+            .orderBy('leave.startDate', 'DESC')
+            .take(100);
+          if (sinceDateStr) {
+            qb.andWhere('leave.startDate >= :sinceDateStr', { sinceDateStr });
+          }
+          const rows = await qb.getMany();
+          return rows.map((l: any) => ({
+            id: l.id,
+            startDate: l.startDate,
+            endDate: l.endDate,
+            status: l.status,
+            type: l.type,
+            leaveTypeName: l.leaveType?.name || l.type || 'Leave',
+            isFractional: l.isFractional,
+            fractionalDuration: l.fractionalDuration,
+            customDates: l.customDates
+          }));
+        }, [])
+      ]);
+
+    const metrics = computeUserSummaryMetrics({
+      projects: projectsRaw,
+      tasks: tasksRaw,
+      worklogs: worklogsRaw,
+      attendance: attendanceRaw,
+      leaves: leavesRaw
+    });
+
+    return {
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        status: user.status,
+        joinedDate: user.joinedDate || null,
+        hourlyRate: user.hourlyRate ?? null,
+        role: user.role?.displayName || user.role?.name || 'User',
+        department: (user.profile as any)?.department?.name || null
+      },
+      periodDays: days || null,
+      generatedAt: new Date().toISOString(),
+      ...metrics
+    };
   }
 }

@@ -10,12 +10,15 @@ import {
   UploadedFile,
   Query,
   BadRequestException,
+  ForbiddenException,
   Request,
   Logger,
   ParseUUIDPipe,
   UseGuards
 } from '@nestjs/common';
 import JwtTwoFactorGuard from 'src/common/guard/jwt-two-factor.guard';
+import { GetUser } from 'src/common/decorators/get-user.decorator';
+import { UserEntity } from 'src/auth/entity/user.entity';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { existsSync, mkdirSync, renameSync } from 'fs';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -176,6 +179,33 @@ export class UsersController {
         displayName: user.role?.displayName || user.role?.name || ''
       }
     }));
+  }
+
+  @Get(':id/summary-report')
+  @UseGuards(JwtTwoFactorGuard)
+  async getUserSummaryReport(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('days') days: string | undefined,
+    @GetUser() actor: UserEntity
+  ) {
+    const roleName = String(actor?.role?.name || '').trim().toLowerCase();
+    const isPrivileged = [
+      'superuser',
+      'super_user',
+      'superadmin',
+      'super admin',
+      'administrator',
+      'admin',
+      'projectmanager',
+      'manager'
+    ].includes(roleName);
+    if (!isPrivileged && actor?.id !== id) {
+      throw new ForbiddenException(
+        'You are not authorized to view this user report.'
+      );
+    }
+    const parsedDays = days && Number(days) > 0 ? Number(days) : undefined;
+    return this.usersService.getUserSummaryReport(id, parsedDays);
   }
 
   @Get(':id')
