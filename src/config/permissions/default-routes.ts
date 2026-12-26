@@ -104,6 +104,10 @@ export const AuthenticatedDefaultRoutes: RoutePayloadInterface[] = [
     method: MethodList.GET
   },
   {
+    path: "/task-group-project/project/:projectId",
+    method: MethodList.GET
+  },
+  {
     path: "/dashboard/os",
     method: MethodList.GET
   },

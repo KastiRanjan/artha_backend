@@ -808,11 +808,40 @@ export class TasksService {
     });
   }
 
+  private sanitizeUser(user: any) {
+    if (!user || typeof user !== 'object') return user;
+    const {
+      password,
+      salt,
+      token,
+      tokenValidityDate,
+      twoFASecret,
+      twoFAThrottleTime,
+      ...safe
+    } = user;
+    return safe;
+  }
+
+  private sanitizeTask(task: any) {
+    if (!task || typeof task !== 'object') return task;
+    if (Array.isArray(task.assignees)) {
+      task.assignees = task.assignees.map((u: any) => this.sanitizeUser(u));
+    }
+    if (Array.isArray(task.subTasks)) {
+      task.subTasks = task.subTasks.map((st: any) => this.sanitizeTask(st));
+    }
+    if (task.parentTask) {
+      task.parentTask = this.sanitizeTask(task.parentTask);
+    }
+    return task;
+  }
+
   async findOne(id: string): Promise<Task> {
     const task = await this.taskRepository.findOne({
       where: { id },
       relations: [
         // 'group', // Removed non-existent relation
+        'assignees',
         'groupProject',
         'groupProject.taskSuper'
       ]
@@ -820,7 +849,7 @@ export class TasksService {
     if (!task) {
       throw new NotFoundException(`Task with ID ${id} not found`);
     }
-    return task;
+    return this.sanitizeTask(task);
   }
   
   async findOneByProjectId(id: string) {
@@ -873,7 +902,9 @@ export class TasksService {
     }));
 
     // Return both parent tasks (with nested subtasks) AND standalone subtasks
-    return [...tasksWithSubTasks, ...standaloneSubtasks];
+    return [...tasksWithSubTasks, ...standaloneSubtasks].map((t: any) =>
+      this.sanitizeTask(t),
+    );
   }
   async findOneByProjectIdAndTaskId(projectId: string, taskId: string) {
     const task = await this.taskRepository.findOne({
@@ -896,7 +927,7 @@ export class TasksService {
         `Task with project ID ${projectId} and task ID ${taskId} not found`
       );
     }
-    return task;
+    return this.sanitizeTask(task);
   }
 
   async findTasksByProjectIdAndUserId(projectId: string, userId: string) {
