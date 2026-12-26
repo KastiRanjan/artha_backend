@@ -104,6 +104,15 @@ export const permissionModulePermissions: ModulesPayloadInterface[] = [
             method: MethodList.PUT
           }
         ]
+      },
+      {
+        name: "View permission audit logs",
+        route: [
+          {
+            path: "/permissions/audit-logs",
+            method: MethodList.GET
+          }
+        ]
       }
     ]
   }

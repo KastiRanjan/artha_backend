@@ -60,8 +60,9 @@ export class InvoiceController {
   updateStatus(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateInvoiceStatusDto,
+    @GetUser() user?: UserEntity
   ) {
-    return this.invoiceService.updateStatus(id, dto);
+    return this.invoiceService.updateStatus(id, dto, user);
   }
 
   @Delete(':id')

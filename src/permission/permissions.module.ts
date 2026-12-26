@@ -13,6 +13,7 @@ import { EffectivePermissionService } from './services/effective-permission.serv
 import { UserPermissionOverrideEntity } from './entities/user-permission-override.entity';
 import { RoleModuleAttributeEntity } from './entities/role-module-attribute.entity';
 import { UserModuleAttributeEntity } from './entities/user-module-attribute.entity';
+import { PermissionAuditLogEntity } from './entities/permission-audit-log.entity';
 
 @Module({
   imports: [
@@ -20,7 +21,8 @@ import { UserModuleAttributeEntity } from './entities/user-module-attribute.enti
       PermissionRepository,
       UserPermissionOverrideEntity,
       RoleModuleAttributeEntity,
-      UserModuleAttributeEntity
+      UserModuleAttributeEntity,
+      PermissionAuditLogEntity
     ]),
     AuthModule
   ],

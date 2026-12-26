@@ -270,9 +270,11 @@ export class AuthController {
     @Param('id', ParseUUIDPipe)
     id: string,
     @Body()
-    updateUserDto: UpdateUserDto
+    updateUserDto: UpdateUserDto,
+    @GetUser()
+    actor?: UserEntity
   ): Promise<UserSerializer> {
-    return this.authService.update(id, updateUserDto);
+    return this.authService.update(id, updateUserDto, actor);
   }
 
   @UseGuards(JwtTwoFactorGuard, PermissionGuard)

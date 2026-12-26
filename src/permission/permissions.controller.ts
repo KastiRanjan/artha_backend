@@ -35,6 +35,19 @@ export class PermissionsController {
     private readonly effectivePermissionService: EffectivePermissionService
   ) { }
 
+  @Get('audit-logs')
+  getAuditLogs(
+    @Query('targetType') targetType?: 'role' | 'user',
+    @Query('targetId') targetId?: string,
+    @Query('limit') limit?: string
+  ) {
+    return this.effectivePermissionService.getAuditLogs({
+      targetType,
+      targetId,
+      limit: limit ? Number(limit) : undefined
+    });
+  }
+
   @Get('users/:userId')
   getUserPermissions(@Param('userId') userId: string) {
     return this.effectivePermissionService.getUserPermissionState(userId);

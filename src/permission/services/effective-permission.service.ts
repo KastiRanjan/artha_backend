@@ -16,6 +16,10 @@ import {
 } from 'src/permission/entities/user-permission-override.entity';
 import { RoleModuleAttributeEntity } from 'src/permission/entities/role-module-attribute.entity';
 import { UserModuleAttributeEntity } from 'src/permission/entities/user-module-attribute.entity';
+import {
+  PermissionAuditLogEntity,
+  PermissionAuditTargetType
+} from 'src/permission/entities/permission-audit-log.entity';
 
 export interface PermissionOverrideInput {
   permissionId: string;
@@ -62,8 +66,53 @@ export class EffectivePermissionService {
     private readonly roleAttrRepo: Repository<RoleModuleAttributeEntity>,
     @InjectRepository(UserModuleAttributeEntity)
     private readonly userAttrRepo: Repository<UserModuleAttributeEntity>,
+    @InjectRepository(PermissionAuditLogEntity)
+    private readonly auditLogRepo: Repository<PermissionAuditLogEntity>,
     private readonly connection: Connection
   ) {}
+
+  async recordAuditLog(params: {
+    targetType: PermissionAuditTargetType;
+    targetId: string;
+    targetName?: string | null;
+    actor?: UserEntity;
+    action: string;
+    summary: string;
+    changes?: Record<string, any>;
+  }): Promise<PermissionAuditLogEntity | null> {
+    try {
+      const entry = this.auditLogRepo.create({
+        targetType: params.targetType,
+        targetId: params.targetId,
+        targetName: params.targetName || null,
+        actorId: params.actor?.id || null,
+        actorName: params.actor?.name || params.actor?.email || 'System',
+        action: params.action,
+        summary: params.summary.slice(0, 500),
+        changes: params.changes || {},
+        createdBy: params.actor?.id || null
+      });
+      return await this.auditLogRepo.save(entry);
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  async getAuditLogs(params: {
+    targetType?: PermissionAuditTargetType;
+    targetId?: string;
+    limit?: number;
+  }): Promise<PermissionAuditLogEntity[]> {
+    const where: Record<string, any> = {};
+    if (params.targetType) where.targetType = params.targetType;
+    if (params.targetId) where.targetId = params.targetId;
+    const take = Math.min(Math.max(Number(params.limit) || 50, 1), 200);
+    return this.auditLogRepo.find({
+      where,
+      order: { createdAt: 'DESC' },
+      take
+    });
+  }
 
   /**
    * Pure helper: Check whether a time-bound override is active at `now`.
@@ -483,6 +532,34 @@ export class EffectivePermissionService {
       }
     });
 
+    const grantCount = (overridesInput || []).filter((o) => o.effect === 'allow').length;
+    const denyCount = (overridesInput || []).filter((o) => o.effect === 'deny').length;
+    const timedCount = (overridesInput || []).filter((o) => !!o.expiresAt || !!o.startsAt).length;
+    const attrModules = Object.keys(userAttributesInput || {}).filter(
+      (k) => userAttributesInput?.[k] && Object.keys(userAttributesInput[k]).length > 0
+    );
+    const summaryParts: string[] = [];
+    if (overridesInput !== undefined) {
+      summaryParts.push(`${grantCount} allow, ${denyCount} deny${timedCount > 0 ? ` (${timedCount} time-bound)` : ''}`);
+    }
+    if (userAttributesInput !== undefined) {
+      summaryParts.push(`${attrModules.length} custom attribute module${attrModules.length === 1 ? '' : 's'}`);
+    }
+    await this.recordAuditLog({
+      targetType: 'user',
+      targetId: userId,
+      targetName: targetUser.name || targetUser.email,
+      actor,
+      action: 'user_overrides_updated',
+      summary: `Updated user overrides: ${summaryParts.join('; ') || 'no changes'}.`,
+      changes: {
+        grantCount,
+        denyCount,
+        timedCount,
+        attrModules
+      }
+    });
+
     return this.getUserPermissionState(userId);
   }
 
@@ -501,6 +578,16 @@ export class EffectivePermissionService {
     await this.connection.transaction(async (manager) => {
       await manager.getRepository(UserPermissionOverrideEntity).delete({ userId });
       await manager.getRepository(UserModuleAttributeEntity).delete({ userId });
+    });
+
+    await this.recordAuditLog({
+      targetType: 'user',
+      targetId: userId,
+      targetName: targetUser.name || targetUser.email,
+      actor,
+      action: 'user_overrides_reset',
+      summary: 'Reset all custom overrides and attributes back to role defaults.',
+      changes: {}
     });
 
     return this.getUserPermissionState(userId);
@@ -550,6 +637,19 @@ export class EffectivePermissionService {
       if (rows.length > 0) {
         await txRoleAttrRepo.save(rows);
       }
+    });
+
+    const attrModules = Object.keys(attributes || {}).filter(
+      (k) => attributes?.[k] && Object.keys(attributes[k]).length > 0
+    );
+    await this.recordAuditLog({
+      targetType: 'role',
+      targetId: roleId,
+      targetName: role.displayName || role.name,
+      actor,
+      action: 'role_attributes_updated',
+      summary: `Updated role partial attributes for ${attrModules.length} module${attrModules.length === 1 ? '' : 's'}.`,
+      changes: { attrModules }
     });
 
     return this.getRoleAttributes(roleId);

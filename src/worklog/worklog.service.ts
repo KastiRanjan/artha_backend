@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { EffectivePermissionService } from 'src/permission/services/effective-permission.service';
 import { LessThanOrEqual, MoreThanOrEqual, Repository, Between, In } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { UserEntity } from 'src/auth/entity/user.entity';
@@ -316,8 +317,19 @@ export class WorklogService {
     if (!worklog) {
       throw new NotFoundException(`Worklog with ID ${id} not found`);
     }
-    if (!worklog) {
-      throw new NotFoundException(`Worklog with ID ${id} not found`);
+    if (user) {
+      const effectiveAttributes =
+        await EffectivePermissionService.loadEffectiveAttributesForUser(
+          this.worklogRepository.manager,
+          user
+        );
+      EffectivePermissionService.assertCanEditRecord({
+        user,
+        moduleKey: 'worklogs',
+        record: worklog as any,
+        payload: updateWorklogDto as any,
+        effectiveAttributes
+      });
     }
     
     // Update status timestamp based on status

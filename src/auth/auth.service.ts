@@ -462,6 +462,20 @@ export class AuthService {
         ...adminUserGroupsForSerializing
       ]
     });
+    if (modifierUser && modifierUser.id !== id) {
+      const effectiveAttributes =
+        await EffectivePermissionService.loadEffectiveAttributesForUser(
+          this.userRepository.manager,
+          modifierUser
+        );
+      EffectivePermissionService.assertCanEditRecord({
+        user: modifierUser,
+        moduleKey: 'users',
+        record: user as any,
+        payload: updateUserDto as any,
+        effectiveAttributes
+      });
+    }
     const checkUniqueFieldArray = ['username', 'email'];
     const errorPayload: ValidationPayloadInterface[] = [];
     for (const field of checkUniqueFieldArray) {

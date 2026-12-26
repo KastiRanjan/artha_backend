@@ -6,6 +6,8 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Invoice, InvoiceStatus } from './entities/invoice.entity';
+import { UserEntity } from 'src/auth/entity/user.entity';
+import { EffectivePermissionService } from 'src/permission/services/effective-permission.service';
 import { InvoiceLineItem } from './entities/invoice-line-item.entity';
 import { PaymentReceipt } from './entities/payment-receipt.entity';
 import {
@@ -262,10 +264,24 @@ export class InvoiceService {
     });
   }
 
-  async updateStatus(id: string, dto: UpdateInvoiceStatusDto) {
+  async updateStatus(id: string, dto: UpdateInvoiceStatusDto, user?: UserEntity) {
     const inv = await this.invoiceRepo.findOne({ where: { id } });
     if (!inv) {
       throw new NotFoundException(`Invoice ${id} not found`);
+    }
+    if (user) {
+      const effectiveAttributes =
+        await EffectivePermissionService.loadEffectiveAttributesForUser(
+          this.invoiceRepo.manager,
+          user
+        );
+      EffectivePermissionService.assertCanEditRecord({
+        user,
+        moduleKey: 'billing',
+        record: inv as any,
+        payload: dto as any,
+        effectiveAttributes
+      });
     }
     if (inv.status === 'paid' && dto.status === 'cancelled') {
       throw new BadRequestException('Cannot cancel a paid invoice');

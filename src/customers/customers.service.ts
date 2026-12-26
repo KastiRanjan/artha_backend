@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { EffectivePermissionService } from 'src/permission/services/effective-permission.service';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { BoardMemberInputDto, CreateCustomerDto } from './dto/create-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
@@ -367,6 +368,20 @@ export class CustomersService {
 
   async update(id: string, updateCustomerDto: UpdateCustomerDto, user?: UserEntity) {
     const customer = await this.findOne(id);
+    if (user) {
+      const effectiveAttributes =
+        await EffectivePermissionService.loadEffectiveAttributesForUser(
+          this.customerRepository.manager,
+          user
+        );
+      EffectivePermissionService.assertCanEditRecord({
+        user,
+        moduleKey: 'clients',
+        record: customer as any,
+        payload: updateCustomerDto as any,
+        effectiveAttributes
+      });
+    }
     const {
       portalCredentials,
       boardMembers,
