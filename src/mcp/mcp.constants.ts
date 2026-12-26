@@ -9,6 +9,7 @@ export const MCP_SCOPES = [
   'leaves:read',
   'holidays:read',
   'rbac:read',
+  'billing:read',
   'audit:read',
 ] as const;
 
@@ -70,6 +71,11 @@ export const MCP_SCOPE_CATALOG: McpScopeDefinition[] = [
     scope: 'rbac:read',
     label: 'Read Roles & Permissions',
     description: 'Inspect role definitions and assigned permission counts.',
+  },
+  {
+    scope: 'billing:read',
+    label: 'Read Billing & Receivables',
+    description: 'Inspect invoice totals, collections, outstanding balances, and aging buckets.',
   },
   {
     scope: 'audit:read',

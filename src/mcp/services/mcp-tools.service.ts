@@ -15,6 +15,7 @@ import { Leave } from 'src/leave/entities/leave.entity';
 import { Holiday } from 'src/holiday/entities/holiday.entity';
 import { RoleEntity } from 'src/role/entities/role.entity';
 import { UserEntity } from 'src/auth/entity/user.entity';
+import { Invoice } from 'src/billing/entities/invoice.entity';
 import { McpApiKey } from '../entities/mcp-api-key.entity';
 import { McpOAuthClient } from '../entities/mcp-oauth-client.entity';
 import { McpAuditLog } from '../entities/mcp-audit-log.entity';
@@ -226,6 +227,15 @@ export const MCP_TOOL_CATALOG: McpToolDefinition[] = [
       properties: {},
     },
   },
+  {
+    name: 'artha_get_receivables_summary',
+    description: 'Return billed, collected, outstanding receivables and overdue counts from Billing Invoices.',
+    requiredScope: 'billing:read',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
 ];
 
 @Injectable()
@@ -258,6 +268,8 @@ export class McpToolsService {
     private readonly apiKeyRepo?: Repository<McpApiKey>,
     @InjectRepository(McpOAuthClient)
     private readonly oauthClientRepo?: Repository<McpOAuthClient>,
+    @InjectRepository(Invoice)
+    private readonly invoiceRepo?: Repository<Invoice>,
   ) {}
 
   getToolCatalog() {
@@ -635,6 +647,37 @@ export class McpToolsService {
               ? process.env.ENABLE_SWAGGER !== 'true'
               : true,
           timestamp: new Date().toISOString(),
+        };
+      }
+
+      case 'artha_get_receivables_summary': {
+        if (!this.invoiceRepo) {
+          return { totalBilled: 0, totalCollected: 0, totalOutstanding: 0, overdueCount: 0 };
+        }
+        const rows = await this.invoiceRepo.find();
+        const today = new Date().toISOString().slice(0, 10);
+        let totalBilled = 0;
+        let totalCollected = 0;
+        let totalOutstanding = 0;
+        let overdueCount = 0;
+        for (const inv of rows as any[]) {
+          if (inv.status === 'cancelled' || inv.status === 'draft') continue;
+          const grand = Number(inv.grandTotal || 0);
+          const paid = Number(inv.paidAmount || 0);
+          const due = Math.max(grand - paid, 0);
+          totalBilled += grand;
+          totalCollected += paid;
+          totalOutstanding += due;
+          if (due > 0 && inv.dueDate && String(inv.dueDate) < today) {
+            overdueCount += 1;
+          }
+        }
+        return {
+          invoiceCount: rows.length,
+          totalBilled: Math.round(totalBilled * 100) / 100,
+          totalCollected: Math.round(totalCollected * 100) / 100,
+          totalOutstanding: Math.round(totalOutstanding * 100) / 100,
+          overdueCount,
         };
       }
 

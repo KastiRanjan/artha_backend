@@ -10,6 +10,7 @@ import { Leave } from 'src/leave/entities/leave.entity';
 import { Holiday } from 'src/holiday/entities/holiday.entity';
 import { RoleEntity } from 'src/role/entities/role.entity';
 import { UserEntity } from 'src/auth/entity/user.entity';
+import { Invoice } from 'src/billing/entities/invoice.entity';
 import { McpApiKey } from './entities/mcp-api-key.entity';
 import { McpOAuthClient } from './entities/mcp-oauth-client.entity';
 import { McpOAuthAuthCode } from './entities/mcp-oauth-auth-code.entity';
@@ -41,6 +42,7 @@ import { McpAdminController } from './mcp-admin.controller';
       Holiday,
       RoleEntity,
       UserEntity,
+      Invoice,
     ]),
   ],
   controllers: [McpProtocolController, McpAdminController],

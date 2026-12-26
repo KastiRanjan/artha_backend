@@ -397,22 +397,28 @@ export class DsaService {
     dsa.settledAt = new Date();
     dsa.status = DsaStatus.SETTLED;
 
-    const savedDsa = await this.dsaRepository.save(dsa);
+    const savedDsa = await this.dsaRepository.manager.transaction(async (manager) => {
+      const persistedDsa = await manager.save(Dsa, dsa);
 
-    // Save child expense items
-    if (parsedItems.length > 0) {
-      const itemsToSave = parsedItems.map((item) => ({
-        category: item.category,
-        expenseDate: item.expenseDate,
-        amount: item.amount,
-        receiptNumber: item.receiptNumber,
-        billImage: item.billImage,
-        remarks: item.remarks,
-        dsa: savedDsa,
-        dsaId: savedDsa.id,
-      }));
-      await this.dsaExpenseItemRepository.save(itemsToSave);
-    }
+      // Save child expense items atomically with parent DSA settlement
+      if (parsedItems.length > 0) {
+        const itemsToSave = parsedItems.map((item) =>
+          manager.create(DsaExpenseItem, {
+            category: item.category,
+            expenseDate: item.expenseDate,
+            amount: item.amount,
+            receiptNumber: item.receiptNumber,
+            billImage: item.billImage,
+            remarks: item.remarks,
+            dsa: persistedDsa,
+            dsaId: persistedDsa.id,
+          }),
+        );
+        await manager.save(DsaExpenseItem, itemsToSave);
+      }
+
+      return persistedDsa;
+    });
 
     // Notify Project Manager & Team Lead for verification
     const notifyUserIds = new Set<string>();

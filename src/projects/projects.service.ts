@@ -900,27 +900,31 @@ export class ProjectsService implements OnModuleInit {
       });
     }
 
-    if ((project.tasks || []).length > 0) {
-      const taskIds = project.tasks.map((task) => task.id);
-      await this.worklogRepository
+    await this.projectRepository.manager.transaction(async (manager) => {
+      if ((project.tasks || []).length > 0) {
+        const taskIds = project.tasks.map((task) => task.id);
+        await manager
+          .createQueryBuilder()
+          .delete()
+          .from(Worklog)
+          .where('"taskId" IN (:...taskIds)', { taskIds })
+          .execute();
+        await manager.remove(Task, project.tasks);
+      }
+
+      await manager
         .createQueryBuilder()
         .delete()
-        .where('"taskId" IN (:...taskIds)', { taskIds })
+        .from(Worklog)
+        .where('"projectId" = :id', { id })
         .execute();
-      await this.taskRepository.remove(project.tasks);
-    }
+      await manager.delete(TaskGroupProject, { projectId: id });
+      await manager.delete(TaskSuperProject, { projectId: id });
+      await manager.delete(ProjectUserAssignment, { projectId: id });
 
-    await this.worklogRepository
-      .createQueryBuilder()
-      .delete()
-      .where('"projectId" = :id', { id })
-      .execute();
-    await this.taskGroupProjectRepository.delete({ projectId: id });
-    await this.taskSuperProjectRepository.delete({ projectId: id });
-    await this.assignmentRepository.delete({ projectId: id });
-
-    // Remove the project
-    await this.projectRepository.remove(project);
+      // Remove the project atomically
+      await manager.remove(Project, project);
+    });
 
     // Optionally, return a success message or the removed project
     return { message: `Project with ID ${id} removed successfully` };

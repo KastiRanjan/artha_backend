@@ -105,6 +105,8 @@ export class PermissionGuard implements CanActivate {
         '/department',
         '/department/:id',
         '/dashboard/working-time',
+        '/billing/invoices',
+        '/billing/invoices/summary',
       ]);
       if (adminReadPaths.has(routePath)) {
         return true;
