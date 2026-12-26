@@ -31,6 +31,7 @@ import { Notification } from 'src/notification/entities/notification.entity';
 import { UserNotification } from 'src/notification/entities/user-notification.entity';
 import { NoticeBoard } from 'src/notice-board/entities/notice-board.entity';
 import { UserEducationDetailEntity } from 'src/users/entities/user.educationdetail.entity';
+import { UserPermissionOverrideEntity } from 'src/permission/entities/user-permission-override.entity';
 
 /**
  * User Entity
@@ -196,6 +197,9 @@ export class UserEntity extends CustomBaseEntity {
 
   @OneToMany(() => Worklog, (worklog) => worklog.user)
   worklogs: Worklog[];
+
+  @OneToMany(() => UserPermissionOverrideEntity, (override) => override.user)
+  permissionOverrides: UserPermissionOverrideEntity[];
 
   @BeforeInsert()
   async hashPasswordBeforeInsert() {

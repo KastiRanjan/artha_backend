@@ -35,7 +35,12 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt-strategy') {
     // Do not convert to Number since IDs are UUIDs
     const user = await this.userRepository.findOne({
       where: { id: subject },
-      relations: ['role', 'role.permission']
+      relations: [
+        'role',
+        'role.permission',
+        'permissionOverrides',
+        'permissionOverrides.permission'
+      ]
     });
     if (!user || user.status !== UserStatusEnum.ACTIVE) {
       throw new UnauthorizedException();

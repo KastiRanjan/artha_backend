@@ -59,6 +59,51 @@ export const permissionModulePermissions: ModulesPayloadInterface[] = [
             method: MethodList.DELETE
           }
         ]
+      },
+      {
+        name: "View user permission overrides and attributes",
+        route: [
+          {
+            path: "/permissions/users/:userId",
+            method: MethodList.GET
+          }
+        ]
+      },
+      {
+        name: "Update user permission overrides and attributes",
+        route: [
+          {
+            path: "/permissions/users/:userId",
+            method: MethodList.PUT
+          }
+        ]
+      },
+      {
+        name: "Reset user permission overrides and attributes",
+        route: [
+          {
+            path: "/permissions/users/:userId",
+            method: MethodList.DELETE
+          }
+        ]
+      },
+      {
+        name: "View role module attributes",
+        route: [
+          {
+            path: "/permissions/roles/:roleId/attributes",
+            method: MethodList.GET
+          }
+        ]
+      },
+      {
+        name: "Update role module attributes",
+        route: [
+          {
+            path: "/permissions/roles/:roleId/attributes",
+            method: MethodList.PUT
+          }
+        ]
       }
     ]
   }

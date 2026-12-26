@@ -35,7 +35,12 @@ export class JwtTwoFactorStrategy extends PassportStrategy(
   async validate(payload: JwtPayloadDto): Promise<UserEntity> {
     const { isTwoFAAuthenticated, subject } = payload;
     const user = await this.userRepository.findOne(subject, {
-      relations: ['role', 'role.permission']
+      relations: [
+        'role',
+        'role.permission',
+        'permissionOverrides',
+        'permissionOverrides.permission'
+      ]
     });
     if (!user || user.status !== UserStatusEnum.ACTIVE) {
       throw new UnauthorizedException();

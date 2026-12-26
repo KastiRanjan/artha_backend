@@ -46,6 +46,9 @@ import { UserRepository } from 'src/auth/user.repository';
 import { ValidationPayloadInterface } from 'src/common/interfaces/validation-error.interface';
 import { RefreshPaginateFilterDto } from 'src/refresh-token/dto/refresh-paginate-filter.dto';
 import { RefreshTokenSerializer } from 'src/refresh-token/serializer/refresh-token.serializer';
+import { EffectivePermissionService } from 'src/permission/services/effective-permission.service';
+import { RoleModuleAttributeEntity } from 'src/permission/entities/role-module-attribute.entity';
+import { UserModuleAttributeEntity } from 'src/permission/entities/user-module-attribute.entity';
 
 // Environment configuration
 const isDevelopment = process.env.NODE_ENV === 'development';
@@ -324,9 +327,46 @@ export class AuthService {
    * @param user
    */
   async get(user: UserEntity): Promise<UserSerializer> {
-    return this.userRepository.transform(user, {
+    const serialized = this.userRepository.transform(user, {
       groups: ownerUserGroupsForSerializing
     });
+
+    const effectivePermissions =
+      EffectivePermissionService.resolveEffectivePermissions(user);
+    const permissionOverrides = (user.permissionOverrides || []).map((ov) => ({
+      permissionId: ov.permissionId,
+      effect: ov.effect
+    }));
+
+    let effectiveAttributes: Record<string, Record<string, any>> = {};
+    try {
+      const [roleAttrs, userAttrs] = await Promise.all([
+        user.roleId
+          ? this.userRepository.manager
+              .getRepository(RoleModuleAttributeEntity)
+              .find({ where: { roleId: user.roleId } })
+          : Promise.resolve([]),
+        user.id
+          ? this.userRepository.manager
+              .getRepository(UserModuleAttributeEntity)
+              .find({ where: { userId: user.id } })
+          : Promise.resolve([])
+      ]);
+      effectiveAttributes = EffectivePermissionService.mergeAttributes(
+        roleAttrs,
+        userAttrs
+      );
+    } catch (_err) {
+      // Gracefully fall back if attribute tables are not yet initialized
+      effectiveAttributes = {};
+    }
+
+    return {
+      ...serialized,
+      effectivePermissions,
+      effectiveAttributes,
+      permissionOverrides
+    } as any;
   }
 
   /**

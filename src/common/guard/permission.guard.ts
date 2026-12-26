@@ -8,6 +8,7 @@ import { UserEntity } from 'src/auth/entity/user.entity';
 import { PERMISSIONS_KEY } from 'src/permission/decorators/permissions.decorator';
 import { IS_PUBLIC_KEY } from 'src/common/decorators/public.decorator';
 import JwtTwoFactorGuard from 'src/common/guard/jwt-two-factor.guard';
+import { EffectivePermissionService } from 'src/permission/services/effective-permission.service';
 
 @Injectable()
 export class PermissionGuard implements CanActivate {
@@ -81,7 +82,15 @@ export class PermissionGuard implements CanActivate {
     }
 
     // 6. Check if route is an Authenticated Default Route (self-service profile, attendance, worklogs, my tasks, etc.)
+    //    Explicit per-user 'deny' overrides still block non-superusers.
     if (this.checkIfAuthenticatedDefaultRoute(permissionPayload)) {
+      const roleLower = String(user.role?.name || '').trim().toLowerCase();
+      if (
+        roleLower !== 'superuser' &&
+        EffectivePermissionService.isExplicitlyDenied(user, routePath, method)
+      ) {
+        return false;
+      }
       return true;
     }
 
@@ -109,6 +118,9 @@ export class PermissionGuard implements CanActivate {
         '/billing/invoices/summary',
       ]);
       if (adminReadPaths.has(routePath)) {
+        if (EffectivePermissionService.isExplicitlyDenied(user, routePath, method)) {
+          return false;
+        }
         return true;
       }
     }
@@ -128,19 +140,22 @@ export class PermissionGuard implements CanActivate {
   }
 
   /**
-   * Match user permissions with required permissions (@Permissions decorator)
+   * Match user effective permissions with required permissions (@Permissions decorator)
    */
   private matchPermissions(permissions: string[], user: UserEntity): boolean {
-    if (!user || !user.role || !user.role.permission) {
+    if (!user) {
       return false;
     }
 
-    const methodResourcePerms = user.role.permission.map(
+    const effectivePerms = EffectivePermissionService.resolveEffectivePermissions(user);
+    if (effectivePerms.length === 0) {
+      return false;
+    }
+
+    const methodResourcePerms = effectivePerms.map(
       (p) => `${p.method?.toLowerCase()}:${p.resource?.toLowerCase()}`
     );
-    const descPerms = user.role.permission.map((p) =>
-      p.description?.toLowerCase()
-    );
+    const descPerms = effectivePerms.map((p) => p.description?.toLowerCase());
 
     return permissions.some((permission) => {
       const pLower = permission.toLowerCase();
@@ -188,20 +203,22 @@ export class PermissionGuard implements CanActivate {
   }
 
   /**
-   * Check if user has necessary permission to access resource
+   * Check if user has necessary effective permission to access resource
+   * Effective = (Role ∪ Allow Overrides) \ Deny Overrides
    */
   checkIfUserHavePermission(
     user: UserEntity,
     permissionAgainst: RoutePayloadInterface
   ): boolean {
     const { path, method } = permissionAgainst;
-    if (user && user.role && user.role.permission) {
-      return user.role.permission.some(
-        (route) =>
-          route.path === path &&
-          route.method?.toLowerCase() === method?.toLowerCase()
-      );
+    if (!user) {
+      return false;
     }
-    return false;
+    const effectivePerms = EffectivePermissionService.resolveEffectivePermissions(user);
+    return effectivePerms.some(
+      (route) =>
+        route.path === path &&
+        route.method?.toLowerCase() === method?.toLowerCase()
+    );
   }
 }

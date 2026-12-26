@@ -9,11 +9,33 @@ import { AuthModule } from 'src/auth/auth.module';
 import { PermissionSeedService } from './services/permission-seed.service';
 import { PermissionSeedController } from './controllers/permission-seed.controller';
 import { LoadPermissionMisc } from './misc/load-permission.misc';
+import { EffectivePermissionService } from './services/effective-permission.service';
+import { UserPermissionOverrideEntity } from './entities/user-permission-override.entity';
+import { RoleModuleAttributeEntity } from './entities/role-module-attribute.entity';
+import { UserModuleAttributeEntity } from './entities/user-module-attribute.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([PermissionRepository]), AuthModule],
-  exports: [PermissionsService, PermissionSeedService],
+  imports: [
+    TypeOrmModule.forFeature([
+      PermissionRepository,
+      UserPermissionOverrideEntity,
+      RoleModuleAttributeEntity,
+      UserModuleAttributeEntity
+    ]),
+    AuthModule
+  ],
+  exports: [
+    PermissionsService,
+    PermissionSeedService,
+    EffectivePermissionService
+  ],
   controllers: [PermissionsController, PermissionSeedController],
-  providers: [PermissionsService, UniqueValidatorPipe, PermissionSeedService, LoadPermissionMisc]
+  providers: [
+    PermissionsService,
+    UniqueValidatorPipe,
+    PermissionSeedService,
+    LoadPermissionMisc,
+    EffectivePermissionService
+  ]
 })
 export class PermissionsModule {}
