@@ -175,4 +175,96 @@ describe('EffectivePermissionService & PermissionGuard overrides', () => {
       await guard.canActivate(makeCtx(superuser, 'GET', '/billing/invoices'))
     ).toBe(true);
   });
+
+  it('respects startsAt and expiresAt time windows on user overrides', () => {
+    const p1 = makePerm('p1', 'get', '/projects', 'projects');
+    const p2 = makePerm('p2', 'get', '/billing/invoices', 'billing');
+    const p3 = makePerm('p3', 'get', '/reports', 'reports');
+    const now = new Date('2026-12-26T12:00:00Z');
+
+    const user: any = {
+      id: 'u-time',
+      role: { name: 'auditjunior', permission: [p1] },
+      permissionOverrides: [
+        {
+          permissionId: 'p2',
+          effect: 'allow',
+          permission: p2,
+          expiresAt: new Date('2026-12-29T12:00:00Z') // active (+3d)
+        },
+        {
+          permissionId: 'p3',
+          effect: 'allow',
+          permission: p3,
+          expiresAt: new Date('2026-12-25T12:00:00Z') // expired (-1d)
+        }
+      ]
+    };
+
+    const effective = EffectivePermissionService.resolveEffectivePermissions(user, now);
+    expect(effective.map((p) => p.id).sort()).toEqual(['p1', 'p2']);
+  });
+
+  it('enforces ownership and editable field allowlists on record updates', () => {
+    const junior: any = { id: 'u-1', role: { name: 'auditjunior' } };
+    const su: any = { id: 'u-su', role: { name: 'superuser' } };
+
+    // Ownership: created_by_me
+    expect(() =>
+      EffectivePermissionService.assertCanEditRecord({
+        user: junior,
+        moduleKey: 'tasks',
+        record: { createdBy: 'u-2' },
+        payload: { name: 'Hacked' },
+        effectiveAttributes: { tasks: { ownership: 'created_by_me' } }
+      })
+    ).toThrow('You can only edit items you created.');
+
+    expect(() =>
+      EffectivePermissionService.assertCanEditRecord({
+        user: junior,
+        moduleKey: 'tasks',
+        record: { createdBy: 'u-1' },
+        payload: { status: 'completed' },
+        effectiveAttributes: {
+          tasks: {
+            ownership: 'created_by_me',
+            editableFields: ['status', 'description']
+          }
+        }
+      })
+    ).not.toThrow();
+
+    // Field allowlist
+    expect(() =>
+      EffectivePermissionService.assertCanEditRecord({
+        user: junior,
+        moduleKey: 'tasks',
+        record: { createdBy: 'u-1' },
+        payload: { status: 'completed', dueDate: '2027-01-01' },
+        effectiveAttributes: {
+          tasks: {
+            ownership: 'created_by_me',
+            editableFields: ['status', 'description']
+          }
+        }
+      })
+    ).toThrow('You are not permitted to edit field(s): dueDate');
+
+    // Superuser bypasses both
+    expect(() =>
+      EffectivePermissionService.assertCanEditRecord({
+        user: su,
+        moduleKey: 'tasks',
+        record: { createdBy: 'u-2' },
+        payload: { dueDate: '2027-01-01' },
+        effectiveAttributes: {
+          tasks: {
+            ownership: 'created_by_me',
+            editableFields: ['status']
+          }
+        }
+      })
+    ).not.toThrow();
+  });
 });

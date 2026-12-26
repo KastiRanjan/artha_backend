@@ -21,6 +21,8 @@ export interface PermissionOverrideInput {
   permissionId: string;
   effect: PermissionOverrideEffect;
   reason?: string | null;
+  startsAt?: string | Date | null;
+  expiresAt?: string | Date | null;
 }
 
 export interface UpdateUserPermissionsPayload {
@@ -42,6 +44,8 @@ export interface UserPermissionStateResponse {
     permissionId: string;
     effect: PermissionOverrideEffect;
     reason?: string | null;
+    startsAt?: string | null;
+    expiresAt?: string | null;
   }>;
   effectivePermissionIds: string[];
   roleAttributes: Record<string, Record<string, any>>;
@@ -62,9 +66,32 @@ export class EffectivePermissionService {
   ) {}
 
   /**
-   * Pure helper: Effective = (Role ∪ Allow) \ Deny
+   * Pure helper: Check whether a time-bound override is active at `now`.
    */
-  static resolveEffectivePermissions(user: UserEntity): PermissionEntity[] {
+  static isOverrideActive(
+    ov: { startsAt?: Date | string | null; expiresAt?: Date | string | null },
+    now: Date = new Date()
+  ): boolean {
+    if (!ov) return false;
+    const nowMs = now.getTime();
+    if (ov.startsAt) {
+      const startMs = new Date(ov.startsAt).getTime();
+      if (!Number.isNaN(startMs) && startMs > nowMs) return false;
+    }
+    if (ov.expiresAt) {
+      const endMs = new Date(ov.expiresAt).getTime();
+      if (!Number.isNaN(endMs) && endMs <= nowMs) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Pure helper: Effective = (Role ∪ ActiveAllow) \ ActiveDeny
+   */
+  static resolveEffectivePermissions(
+    user: UserEntity,
+    now: Date = new Date()
+  ): PermissionEntity[] {
     const rolePerms = Array.isArray(user?.role?.permission)
       ? user.role.permission
       : [];
@@ -82,7 +109,7 @@ export class EffectivePermissionService {
     }
 
     for (const ov of overrides) {
-      if (!ov) continue;
+      if (!ov || !EffectivePermissionService.isOverrideActive(ov, now)) continue;
       const permId = (ov.permissionId || ov.permission?.id || '').toString();
       if (!permId) continue;
 
@@ -101,12 +128,13 @@ export class EffectivePermissionService {
   }
 
   /**
-   * Pure helper: Check whether a user has an explicit 'deny' override for (path, method)
+   * Pure helper: Check whether a user has an active explicit 'deny' override for (path, method)
    */
   static isExplicitlyDenied(
     user: UserEntity,
     path: string,
-    method: string
+    method: string,
+    now: Date = new Date()
   ): boolean {
     const overrides = Array.isArray(user?.permissionOverrides)
       ? user.permissionOverrides
@@ -116,10 +144,117 @@ export class EffectivePermissionService {
     return overrides.some(
       (ov) =>
         ov?.effect === 'deny' &&
+        EffectivePermissionService.isOverrideActive(ov, now) &&
         ov.permission &&
         ov.permission.path === path &&
         ov.permission.method?.toLowerCase() === normalizedMethod
     );
+  }
+
+  /**
+   * Pure policy helper: enforce ownership condition & editable field allowlist on record edits.
+   */
+  static assertCanEditRecord(params: {
+    user?: UserEntity | null;
+    moduleKey: string;
+    record: Record<string, any>;
+    payload: Record<string, any>;
+    effectiveAttributes?: Record<string, Record<string, any>>;
+  }): void {
+    const { user, moduleKey, record, payload, effectiveAttributes } = params;
+    if (!user) return;
+
+    const roleName = String(user.role?.name || '').trim().toLowerCase();
+    if (
+      roleName === 'superuser' ||
+      roleName === 'super_user' ||
+      roleName === 'superadmin' ||
+      roleName === 'super admin'
+    ) {
+      return;
+    }
+
+    const policy = effectiveAttributes?.[moduleKey] || {};
+    const ownership: string | undefined = policy.ownership;
+
+    if (ownership === 'created_by_me') {
+      const creatorId =
+        record?.createdBy || record?.userId || record?.createdById || null;
+      if (creatorId && creatorId !== user.id) {
+        throw new ForbiddenException(
+          'You can only edit items you created.'
+        );
+      }
+      if (!creatorId) {
+        throw new ForbiddenException(
+          'You can only edit items you created.'
+        );
+      }
+    } else if (ownership === 'assigned_to_me') {
+      const creatorId =
+        record?.createdBy || record?.userId || record?.createdById || null;
+      const isCreator = !!creatorId && creatorId === user.id;
+      const isLead =
+        record?.projectLeadId === user.id ||
+        record?.projectLead?.id === user.id ||
+        record?.projectManagerId === user.id ||
+        record?.projectManager?.id === user.id;
+      const isAssignee =
+        Array.isArray(record?.assignees) &&
+        record.assignees.some((u: any) => (u?.id || u) === user.id);
+      const isMember =
+        Array.isArray(record?.users) &&
+        record.users.some((u: any) => (u?.id || u) === user.id);
+      if (!isCreator && !isLead && !isAssignee && !isMember) {
+        throw new ForbiddenException(
+          'You can only edit items assigned to you.'
+        );
+      }
+    }
+
+    if (
+      Array.isArray(policy.editableFields) &&
+      policy.editableFields.length > 0 &&
+      payload &&
+      typeof payload === 'object'
+    ) {
+      const allowed = new Set<string>(policy.editableFields);
+      const disallowed = Object.keys(payload).filter(
+        (key) => payload[key] !== undefined && !allowed.has(key)
+      );
+      if (disallowed.length > 0) {
+        throw new ForbiddenException(
+          `You are not permitted to edit field(s): ${disallowed.join(', ')}`
+        );
+      }
+    }
+  }
+
+  /**
+   * Static helper for domain services (avoids circular module imports).
+   */
+  static async loadEffectiveAttributesForUser(
+    manager: any,
+    user?: UserEntity | null
+  ): Promise<Record<string, Record<string, any>>> {
+    if (!manager || !user) return {};
+    try {
+      const [roleAttrs, userAttrs] = await Promise.all([
+        user.roleId
+          ? manager
+              .getRepository(RoleModuleAttributeEntity)
+              .find({ where: { roleId: user.roleId } })
+          : Promise.resolve([]),
+        user.id
+          ? manager
+              .getRepository(UserModuleAttributeEntity)
+              .find({ where: { userId: user.id } })
+          : Promise.resolve([])
+      ]);
+      return EffectivePermissionService.mergeAttributes(roleAttrs, userAttrs);
+    } catch (_err) {
+      return {};
+    }
   }
 
   /**
@@ -227,7 +362,9 @@ export class EffectivePermissionService {
     const overrides = (user.permissionOverrides || []).map((ov) => ({
       permissionId: ov.permissionId.toString(),
       effect: ov.effect,
-      reason: ov.reason || null
+      reason: ov.reason || null,
+      startsAt: ov.startsAt ? new Date(ov.startsAt).toISOString() : null,
+      expiresAt: ov.expiresAt ? new Date(ov.expiresAt).toISOString() : null
     }));
     const effectivePermissionIds =
       EffectivePermissionService.resolveEffectivePermissions(user).map((p) =>
@@ -313,6 +450,8 @@ export class EffectivePermissionService {
               permissionId: ov.permissionId.toString(),
               effect: ov.effect,
               reason: ov.reason ? ov.reason.slice(0, 255) : null,
+              startsAt: ov.startsAt ? new Date(ov.startsAt) : null,
+              expiresAt: ov.expiresAt ? new Date(ov.expiresAt) : null,
               updatedBy: actor?.id || null
             })
           );

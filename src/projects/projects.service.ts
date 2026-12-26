@@ -1,4 +1,5 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
+import { EffectivePermissionService } from 'src/permission/services/effective-permission.service';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { WorkingYear } from 'src/working-year/entities/working-year.entity';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -641,6 +642,21 @@ export class ProjectsService implements OnModuleInit {
     // If the project is not found, you can throw an error or handle it accordingly
     if (!project) {
       throw new Error(`Project with ID ${id} not found`);
+    }
+
+    if (currentUser) {
+      const effectiveAttributes =
+        await EffectivePermissionService.loadEffectiveAttributesForUser(
+          this.projectRepository.manager,
+          currentUser
+        );
+      EffectivePermissionService.assertCanEditRecord({
+        user: currentUser,
+        moduleKey: 'projects',
+        record: project as any,
+        payload: updateProjectDto as any,
+        effectiveAttributes
+      });
     }
 
     // If the project is inactive and is not being changed to active, restrict updates

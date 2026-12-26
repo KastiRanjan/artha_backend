@@ -32,6 +32,12 @@ export class UserPermissionOverrideEntity extends CustomBaseEntity {
   @Column({ type: 'varchar', length: 255, nullable: true })
   reason?: string | null;
 
+  @Column({ type: 'timestamp', nullable: true })
+  startsAt?: Date | null;
+
+  @Column({ type: 'timestamp', nullable: true })
+  expiresAt?: Date | null;
+
   @ManyToOne(() => UserEntity, (user) => user.permissionOverrides, {
     onDelete: 'CASCADE'
   })

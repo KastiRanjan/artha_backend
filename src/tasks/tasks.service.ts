@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { EffectivePermissionService } from 'src/permission/services/effective-permission.service';
 import { ConflictException, BadRequestException} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { isEmpty } from 'lodash';
@@ -1191,8 +1192,23 @@ export class TasksService {
   return processedTasks;
 }
 
-  async update(id: string, updateTaskDto: UpdateTaskDto): Promise<Task> {
+  async update(id: string, updateTaskDto: UpdateTaskDto, user?: UserEntity): Promise<Task> {
     const task = await this.findOne(id); // Ensures task exists
+
+    if (user) {
+      const effectiveAttributes =
+        await EffectivePermissionService.loadEffectiveAttributesForUser(
+          this.taskRepository.manager,
+          user
+        );
+      EffectivePermissionService.assertCanEditRecord({
+        user,
+        moduleKey: 'tasks',
+        record: task as any,
+        payload: updateTaskDto as any,
+        effectiveAttributes
+      });
+    }
 
     // Update properties if provided
     task.name = updateTaskDto.name ?? task.name;
