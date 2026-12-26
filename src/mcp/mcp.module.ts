@@ -6,6 +6,10 @@ import { TaskTemplate } from 'src/task-template/entities/task-template.entity';
 import { Customer } from 'src/customers/entities/customer.entity';
 import { ClientTimeline } from 'src/customers/entities/client-timeline.entity';
 import { Worklog } from 'src/worklog/entities/worklog.entity';
+import { Leave } from 'src/leave/entities/leave.entity';
+import { Holiday } from 'src/holiday/entities/holiday.entity';
+import { RoleEntity } from 'src/role/entities/role.entity';
+import { UserEntity } from 'src/auth/entity/user.entity';
 import { McpApiKey } from './entities/mcp-api-key.entity';
 import { McpOAuthClient } from './entities/mcp-oauth-client.entity';
 import { McpOAuthAuthCode } from './entities/mcp-oauth-auth-code.entity';
@@ -33,6 +37,10 @@ import { McpAdminController } from './mcp-admin.controller';
       Customer,
       ClientTimeline,
       Worklog,
+      Leave,
+      Holiday,
+      RoleEntity,
+      UserEntity,
     ]),
   ],
   controllers: [McpProtocolController, McpAdminController],

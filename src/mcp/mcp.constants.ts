@@ -6,6 +6,9 @@ export const MCP_SCOPES = [
   'templates:read',
   'clients:read',
   'worklogs:read',
+  'leaves:read',
+  'holidays:read',
+  'rbac:read',
   'audit:read',
 ] as const;
 
@@ -52,6 +55,21 @@ export const MCP_SCOPE_CATALOG: McpScopeDefinition[] = [
     scope: 'worklogs:read',
     label: 'Read Worklogs',
     description: 'Inspect user and project worklogs.',
+  },
+  {
+    scope: 'leaves:read',
+    label: 'Read Leave Summary',
+    description: 'Inspect aggregated leave counts and recent requests.',
+  },
+  {
+    scope: 'holidays:read',
+    label: 'Read Holidays',
+    description: 'List official company holidays.',
+  },
+  {
+    scope: 'rbac:read',
+    label: 'Read Roles & Permissions',
+    description: 'Inspect role definitions and assigned permission counts.',
   },
   {
     scope: 'audit:read',

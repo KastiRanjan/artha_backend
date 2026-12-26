@@ -107,13 +107,25 @@ export class TasksController {
   }
 
   @Patch('/first-verify')
-  firstVerify(@Body() firstVerifyTaskDto: FirstVerifyTaskDto) {
-    return this.tasksService.firstVerifyTasks(firstVerifyTaskDto);
+  firstVerify(
+    @Body() firstVerifyTaskDto: FirstVerifyTaskDto,
+    @GetUser() user: UserEntity,
+  ) {
+    return this.tasksService.firstVerifyTasks({
+      ...firstVerifyTaskDto,
+      firstVerifiedBy: user?.id || firstVerifyTaskDto.firstVerifiedBy,
+    });
   }
 
   @Patch('/second-verify')
-  secondVerify(@Body() secondVerifyTaskDto: SecondVerifyTaskDto) {
-    return this.tasksService.secondVerifyTasks(secondVerifyTaskDto);
+  secondVerify(
+    @Body() secondVerifyTaskDto: SecondVerifyTaskDto,
+    @GetUser() user: UserEntity,
+  ) {
+    return this.tasksService.secondVerifyTasks({
+      ...secondVerifyTaskDto,
+      secondVerifiedBy: user?.id || secondVerifyTaskDto.secondVerifiedBy,
+    });
   }
 
   @Patch(':id')

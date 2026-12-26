@@ -280,5 +280,75 @@ describe('MCP Server (API Key/Secret, OAuth 2.1 PKCE, Scope Enforcement, AI Self
       readOnlyAuth,
     );
     expect(healthRes.result.structuredContent.status).toBe('ok');
+
+    // AI security posture tool succeeds under audit:read
+    const postureRes: any = await toolsService.handleJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: { name: 'artha_get_security_posture', arguments: {} },
+      },
+      readOnlyAuth,
+    );
+    expect(postureRes.result.structuredContent).toHaveProperty('twoFactorAdoptionPercent');
+    expect(postureRes.result.structuredContent).toHaveProperty('mailDryRun');
+  });
+
+  it('supports leave summary, holidays, and RBAC MCP tools with proper scoping', async () => {
+    const leaveRepo = makeInMemoryRepo<any>();
+    await leaveRepo.save({ status: 'pending', type: 'Annual', startDate: '2026-12-28', endDate: '2026-12-29', reason: 'Travel' });
+    await leaveRepo.save({ status: 'approved', type: 'Sick', startDate: '2026-12-20', endDate: '2026-12-20', reason: 'Rest' });
+
+    const holidayRepo = makeInMemoryRepo<any>();
+    await holidayRepo.save({ title: 'Dashain', date: '2026-10-15', type: 'festival' });
+
+    const roleRepo = makeInMemoryRepo<any>();
+    await roleRepo.save({ name: 'superuser', displayName: 'Super User', description: 'All', permission: [{ id: 'p1' }, { id: 'p2' }] });
+
+    const toolsService = new McpToolsService(
+      makeInMemoryRepo<any>() as any,
+      makeInMemoryRepo<any>() as any,
+      makeInMemoryRepo<any>() as any,
+      makeInMemoryRepo<any>() as any,
+      makeInMemoryRepo<any>() as any,
+      makeInMemoryRepo<any>() as any,
+      makeInMemoryRepo<any>() as any,
+      { logAccess: jest.fn().mockResolvedValue(undefined) } as any,
+      leaveRepo as any,
+      holidayRepo as any,
+      roleRepo as any,
+      makeInMemoryRepo<any>() as any,
+      makeInMemoryRepo<any>() as any,
+      makeInMemoryRepo<any>() as any,
+    );
+
+    const auth = {
+      authType: 'api_key' as const,
+      actorId: 'artha_mcp_2',
+      actorName: 'Ops Auditor',
+      userId: 'super-1',
+      scopes: ['leaves:read', 'holidays:read', 'rbac:read'],
+    };
+
+    const leaveRes: any = await toolsService.handleJsonRpc(
+      { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'artha_get_leave_summary', arguments: {} } },
+      auth,
+    );
+    expect(leaveRes.result.structuredContent.total).toBe(2);
+    expect(leaveRes.result.structuredContent.counts.pending).toBe(1);
+
+    const holRes: any = await toolsService.handleJsonRpc(
+      { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'artha_list_holidays', arguments: {} } },
+      auth,
+    );
+    expect(holRes.result.structuredContent).toHaveLength(1);
+    expect(holRes.result.structuredContent[0].title).toBe('Dashain');
+
+    const roleRes: any = await toolsService.handleJsonRpc(
+      { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'artha_list_roles_and_permissions', arguments: {} } },
+      auth,
+    );
+    expect(roleRes.result.structuredContent[0].permissionCount).toBe(2);
   });
 });

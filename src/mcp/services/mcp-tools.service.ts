@@ -11,6 +11,12 @@ import { TaskTemplate } from 'src/task-template/entities/task-template.entity';
 import { Customer } from 'src/customers/entities/customer.entity';
 import { ClientTimeline } from 'src/customers/entities/client-timeline.entity';
 import { Worklog } from 'src/worklog/entities/worklog.entity';
+import { Leave } from 'src/leave/entities/leave.entity';
+import { Holiday } from 'src/holiday/entities/holiday.entity';
+import { RoleEntity } from 'src/role/entities/role.entity';
+import { UserEntity } from 'src/auth/entity/user.entity';
+import { McpApiKey } from '../entities/mcp-api-key.entity';
+import { McpOAuthClient } from '../entities/mcp-oauth-client.entity';
 import { McpAuditLog } from '../entities/mcp-audit-log.entity';
 import { McpAuthenticatedContext } from './mcp-auth.service';
 import { McpScope } from '../mcp.constants';
@@ -179,6 +185,47 @@ export const MCP_TOOL_CATALOG: McpToolDefinition[] = [
       properties: {},
     },
   },
+  {
+    name: 'artha_get_leave_summary',
+    description: 'Return leave request counts grouped by status and recent sanitized leave items.',
+    requiredScope: 'leaves:read',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string' },
+        limit: { type: 'number', default: 25 },
+      },
+    },
+  },
+  {
+    name: 'artha_list_holidays',
+    description: 'List official company holidays ordered by date.',
+    requiredScope: 'holidays:read',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', default: 50 },
+      },
+    },
+  },
+  {
+    name: 'artha_list_roles_and_permissions',
+    description: 'List RBAC roles with display names and assigned permission counts.',
+    requiredScope: 'rbac:read',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'artha_get_security_posture',
+    description: 'Audit Artha security posture: 2FA adoption, active MCP credentials, dry-run mail, audit log & DB safety flags.',
+    requiredScope: 'audit:read',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
 ];
 
 @Injectable()
@@ -199,6 +246,18 @@ export class McpToolsService {
     @InjectRepository(McpAuditLog)
     private readonly mcpAuditRepo: Repository<McpAuditLog>,
     private readonly auditLogService: AuditLogService,
+    @InjectRepository(Leave)
+    private readonly leaveRepo?: Repository<Leave>,
+    @InjectRepository(Holiday)
+    private readonly holidayRepo?: Repository<Holiday>,
+    @InjectRepository(RoleEntity)
+    private readonly roleRepo?: Repository<RoleEntity>,
+    @InjectRepository(UserEntity)
+    private readonly userRepo?: Repository<UserEntity>,
+    @InjectRepository(McpApiKey)
+    private readonly apiKeyRepo?: Repository<McpApiKey>,
+    @InjectRepository(McpOAuthClient)
+    private readonly oauthClientRepo?: Repository<McpOAuthClient>,
   ) {}
 
   getToolCatalog() {
@@ -495,6 +554,86 @@ export class McpToolsService {
           mailDryRun:
             process.env.MAIL_DRY_RUN === 'true' ||
             process.env.NODE_ENV === 'test',
+          timestamp: new Date().toISOString(),
+        };
+      }
+
+      case 'artha_get_leave_summary': {
+        if (!this.leaveRepo) return { counts: {}, recent: [] };
+        const where: any = {};
+        if (args?.status) where.status = args.status;
+        const all = await this.leaveRepo.find({
+          where,
+          take,
+          order: { createdAt: 'DESC' } as any,
+        });
+        const counts: Record<string, number> = {};
+        for (const item of all as any[]) {
+          const st = String(item.status || 'unknown');
+          counts[st] = (counts[st] || 0) + 1;
+        }
+        return {
+          total: all.length,
+          counts,
+          recent: (all as any[]).map((l) => ({
+            id: l.id,
+            status: l.status,
+            type: l.type,
+            startDate: l.startDate,
+            endDate: l.endDate,
+            reason: l.reason,
+          })),
+        };
+      }
+
+      case 'artha_list_holidays': {
+        if (!this.holidayRepo) return [];
+        return this.holidayRepo.find({
+          take,
+          order: { date: 'ASC' } as any,
+        });
+      }
+
+      case 'artha_list_roles_and_permissions': {
+        if (!this.roleRepo) return [];
+        const roles = await this.roleRepo.find({
+          relations: ['permission'],
+          order: { name: 'ASC' } as any,
+        });
+        return (roles as any[]).map((r) => ({
+          id: r.id,
+          name: r.name,
+          displayName: r.displayName,
+          description: r.description,
+          permissionCount: Array.isArray(r.permission) ? r.permission.length : 0,
+        }));
+      }
+
+      case 'artha_get_security_posture': {
+        const [totalUsers, twoFaUsers, activeApiKeys, activeOAuthClients] =
+          await Promise.all([
+            this.userRepo ? this.userRepo.count({ where: { status: 'active' } as any }) : Promise.resolve(0),
+            this.userRepo ? this.userRepo.count({ where: { status: 'active', isTwoFAEnabled: true } as any }) : Promise.resolve(0),
+            this.apiKeyRepo ? this.apiKeyRepo.count({ where: { isActive: true } as any }) : Promise.resolve(0),
+            this.oauthClientRepo ? this.oauthClientRepo.count({ where: { isActive: true } as any }) : Promise.resolve(0),
+          ]);
+        return {
+          activeUsers: totalUsers,
+          twoFactorEnabledUsers: twoFaUsers,
+          twoFactorAdoptionPercent:
+            totalUsers > 0 ? Math.round((twoFaUsers / totalUsers) * 100) : 0,
+          activeMcpApiKeys: activeApiKeys,
+          activeMcpOAuthClients: activeOAuthClients,
+          mailDryRun:
+            process.env.MAIL_DRY_RUN === 'true' ||
+            process.env.NODE_ENV === 'test',
+          auditLogEnabled:
+            process.env.AUDIT_LOG_ENABLED === 'true' ||
+            process.env.AUDIT_LOG_ENABLED === '1',
+          swaggerDisabledInProd:
+            process.env.NODE_ENV === 'production'
+              ? process.env.ENABLE_SWAGGER !== 'true'
+              : true,
           timestamp: new Date().toISOString(),
         };
       }

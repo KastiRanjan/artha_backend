@@ -29,6 +29,13 @@ export class WorklogService {
 
   async create(createWorklogDto: any, user: UserEntity) {
 	const worklogs = [];
+	// Hoist leaves & holidays outside the loop to eliminate severe N+1 full-table scans
+	const [approvedLeaves, allHolidays] = await Promise.all([
+	  this.leaveService.findAll('approved'),
+	  this.holidayService.findAll(),
+	]);
+	const holidayDates = allHolidays.map(h => h.date);
+
 	for (const worklogDto of createWorklogDto) {
 	  const { projectId, taskId, startTime, endTime, ...worklogData } = worklogDto;
 	  // Fetch the associated entities
@@ -50,20 +57,20 @@ export class WorklogService {
 	  if (startTime && endTime) {
 	    worklogStartTime = new Date(startTime);
 	    worklogEndTime = new Date(endTime);
+	    if (worklogEndTime <= worklogStartTime) {
+	      throw new BadRequestException('End time must be after start time.');
+	    }
 	  } else {
 	    const now = new Date();
 	    worklogStartTime = now;
 	    worklogEndTime = now;
 	  }
 	  // Block if user is on approved leave for any part of the worklog date range
-	  const leaves = await this.leaveService.findAll('approved');
 	  const worklogStart = moment(worklogStartTime).utcOffset('+05:45').format('YYYY-MM-DD');
 	  const worklogEnd = moment(worklogEndTime).utcOffset('+05:45').format('YYYY-MM-DD');
-	  const onLeave = leaves.some(leave => leave.user.id === user.id && worklogStart <= leave.endDate && worklogEnd >= leave.startDate);
+	  const onLeave = approvedLeaves.some(leave => leave.user?.id === user.id && worklogStart <= leave.endDate && worklogEnd >= leave.startDate);
 	  if (onLeave) throw new BadRequestException('You are on leave during this worklog period. Worklog is not allowed.');
 	  // Block if any day in the worklog range is a holiday
-	  const holidays = await this.holidayService.findAll();
-	  const holidayDates = holidays.map(h => h.date);
 	  let isHoliday = false;
 	  let current = moment(worklogStart).utcOffset('+05:45');
 	  const end = moment(worklogEnd).utcOffset('+05:45');
