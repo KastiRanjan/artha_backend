@@ -90,8 +90,25 @@ export class PermissionGuard implements CanActivate {
     }
 
     // 7. Superuser role has unrestricted access to all endpoints
-    if (user.role.name === 'superuser') {
+    const roleName = String(user.role.name || '').trim().toLowerCase();
+    if (roleName === 'superuser') {
       return true;
+    }
+
+    // 7b. Administrator read access for firm-management views (strictly read-only;
+    //     MCP admin endpoints remain blocked by SuperAdminGuard!)
+    if (roleName === 'administrator' && method === 'get') {
+      const adminReadPaths = new Set([
+        '/roles',
+        '/roles/:id',
+        '/worklogs/allworklog',
+        '/department',
+        '/department/:id',
+        '/dashboard/working-time',
+      ]);
+      if (adminReadPaths.has(routePath)) {
+        return true;
+      }
     }
 
     // 8. Check specific permissions decorator (@Permissions(...))
